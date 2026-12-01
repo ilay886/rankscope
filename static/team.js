@@ -54,7 +54,27 @@ views.settings = async (p) => {
     <p class="muted" style="font-size:12px;margin:14px 0 6px"><b>Secret key.</b> Your saved passwords and API keys are encrypted with this key, which isn't in the backup file.
       When you restore the backup on a server or another computer, paste this key too. Keep it private and store it apart from the backup.</p>
     <div class="copy-field"><input type="password" id="bkKey" readonly value="" placeholder="••••••••••••••••"><button type="button" class="btn secondary small" id="bkShow">Show</button><button type="button" class="btn secondary small" id="bkCopy">Copy</button></div>`;
+  bk.insertAdjacentHTML("beforeend", `<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line, #e5e7eb)">
+      <b>Restore a backup</b><p class="muted" style="font-size:12px;margin:4px 0 8px">Replaces <b>everything</b> here (projects, settings and logins) with the backup.
+      Afterwards, log in with the email and password from the backup.</p>
+      <div class="form-grid" style="max-width:none;grid-template-columns:1fr 1fr auto;align-items:end">
+        <label>Backup file<input type="file" id="rbFile" accept=".db"></label>
+        <label>Its secret key<input type="password" id="rbKey" placeholder="Secret key from the other RankScope" autocomplete="off"></label>
+        <div><button type="button" class="btn danger" id="rbBtn">Restore</button></div></div></div>`);
   card.after(bk);
+  $("#rbBtn").onclick = async () => {
+    const f = $("#rbFile").files[0];
+    if (!f) return toast("Choose the backup file first.", true);
+    if (!confirm("Replace everything in this RankScope with the backup? You'll be logged out.")) return;
+    $("#rbBtn").disabled = true; $("#rbBtn").textContent = "Restoring…";
+    try {
+      const r = await fetch("/api/admin/restore", { method: "POST", body: f, headers: { "Content-Type": "application/octet-stream", "X-Secret-Key": $("#rbKey").value.trim() } });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || `Restore failed (${r.status})`);
+      alert("Restored. Log in with the email and password from your backup.");
+      location.href = "/";
+    } catch (err) { toast(err.message, true); $("#rbBtn").disabled = false; $("#rbBtn").textContent = "Restore"; }
+  };
   const loadKey = async () => {
     if (!$("#bkKey").value) $("#bkKey").value = (await api("/api/admin/secret-key")).key;
     return $("#bkKey").value;

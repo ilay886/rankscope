@@ -339,8 +339,15 @@ async def restore(request: Request):
     if auth.too_many_fails("setup", "ip:" + _ip(request)):
         raise HTTPException(429, "Too many tries. Wait 15 minutes.")
     if auth.user_count() > 0:
-        raise HTTPException(403, "This RankScope already has accounts. Restoring is only possible on a fresh one.")
-    auth.check_setup_code(request.headers.get("x-setup-code"))
+        # Already set up: only the logged-in owner may replace everything with a backup
+        try:
+            me = auth.current_user(request)
+        except HTTPException:
+            me = None
+        if not me or not me.get("is_admin"):
+            raise HTTPException(403, "This RankScope already has accounts. Log in as the owner and restore from Settings → Backup.")
+    else:
+        auth.check_setup_code(request.headers.get("x-setup-code"))
     data = await request.body()
     if len(data) > 500 * 1024 * 1024:
         raise HTTPException(400, "That file is too big.")
