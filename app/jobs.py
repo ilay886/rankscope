@@ -1,0 +1,141 @@
+"""Background scheduler: daily rank checks, page monitors, weekly re-audits and weekly reports."""
+import asyncio
+import json
+import time
+
+from . import ai, aivis, audit, autopilot, links, config, db, monitor, notify, rank, report
+
+WEEK = 7 * 86400
+
+
+async def loop() -> None:
+    await asyncio.sleep(15)
+    while True:
+        try:
+            await asyncio.to_thread(run_due)
+        except Exception as e:  # noqa: BLE001
+            print(f"[scheduler] {e}")
+        await asyncio.sleep(600)
+
+
+def run_due() -> None:
+    now = time.time()
+    if config.RANK_TRACKING_ENABLED:
+        cutoff = now - config.RANK_CHECK_INTERVAL_HOURS * 3600
+        for p in db.query("SELECT id FROM projects WHERE last_checked IS NULL OR last_checked < ?", (cutoff,)):
+            rank.check_project(p["id"])
+    for m in db.query("SELECT id, interval_h, last_check FROM monitors WHERE paused=0"):
+        if not m["last_check"] or now - m["last_check"] > m["interval_h"] * 3600:
+            monitor.check(m["id"])
+    for p in db.query("SELECT * FROM projects WHERE audit_weekly=1"):
+        if p["last_audit_run"] and now - p["last_audit_run"] < WEEK:
+            continue
+        if not p["last_audit_run"]:  # first run: don't audit immediately on project creation
+            db.execute("UPDATE projects SET last_audit_run=? WHERE id=?", (now, p["id"]))
+            continue
+        url = p.get("site_url") or f"https://{p['domain']}/"
+        db.execute("UPDATE projects SET last_audit_run=? WHERE id=?", (now, p["id"]))
+        asyncio.run_coroutine_threadsafe(_audit_and_compare(p, url), _main_loop) if _main_loop else None
+    if ai.ready():
+        for p in autopilot.due_projects():
+            u = db.query_one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+            if u:
+                try:
+                    autopilot.run(p["id"], u, scheduled=True)
+                except Exception as e:  # noqa: BLE001
+                    db.execute("UPDATE projects SET last_autopilot=? WHERE id=?", (now, p["id"]))
+                    print(f"[autopilot] {p['domain']}: {e}")
+    if ai.ready():
+        for p in db.query("SELECT * FROM projects WHERE last_ai_check IS NOT NULL AND last_ai_check < ?", (now - WEEK,)):
+            u = db.query_one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+            try:
+                aivis.check(p["id"], u)
+            except Exception as e:  # noqa: BLE001
+                db.execute("UPDATE projects SET last_ai_check=? WHERE id=?", (now, p["id"]))
+                print(f"[ai visibility] {p['domain']}: {e}")
+    if ai.ready() and notify.email_enabled():
+        for p in db.query("SELECT * FROM projects WHERE link_auto=1 AND (link_auto_last IS NULL OR link_auto_last < ?)", (now - 20 * 3600,)):
+            u = db.query_one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+            try:
+                links.auto_run(p["id"], u)
+            except Exception as e:  # noqa: BLE001
+                db.execute("UPDATE projects SET link_auto_last=? WHERE id=?", (now, p["id"]))
+                print(f"[auto outreach] {p['domain']}: {e}")
+    try:
+        links.check_replies()
+        for p in db.query("SELECT DISTINCT project_id FROM link_prospects WHERE status IN ('contacted','replied') AND (checked IS NULL OR checked < ?)",
+                          (now - 86400,)):
+            links.verify(p["project_id"])
+    except Exception as e:  # noqa: BLE001
+        print(f"[links] {e}")
+    _local_jobs(now)
+    for p in db.query("SELECT * FROM projects WHERE report_weekly=1"):
+        if p["last_report"] and now - p["last_report"] < WEEK:
+            continue
+        if not p["last_report"]:
+            db.execute("UPDATE projects SET last_report=? WHERE id=?", (now, p["id"]))
+            continue
+        u = db.query_one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+        if u:
+            report.weekly_report(p["id"], u)
+    if now - _last_maintenance[0] > 86400:
+        _last_maintenance[0] = now
+        try:
+            db.maintenance()
+        except Exception as e:  # noqa: BLE001
+            print(f"[db maintenance] {e}")
+
+
+_main_loop = None
+_last_maintenance = [0.0]
+
+
+def _local_jobs(now: float) -> None:
+    """BrightLocal-style monitoring: new Google reviews daily, review-request reminders, monthly citation re-check."""
+    from . import citations, local, reputation
+    for r in reputation.due_watch(now):
+        u = db.query_one("SELECT * FROM users WHERE id=?", (r["user_id"],))
+        try:
+            reputation.watch(local.business(r["id"], u), u)
+        except Exception as e:  # noqa: BLE001
+            local.save_snapshot(r["id"], "reviews_seen", (local.snapshot(r["id"], "reviews_seen") or {"ids": []}) | {"error": str(e)})
+            print(f"[reviews] business {r['id']}: {e}")
+    if notify.email_enabled():
+        for c in reputation.reminders_due(now):
+            u = db.query_one("SELECT * FROM users WHERE id=?", (c["user_id"],))
+            try:
+                reputation.send_email(local.business(c["business_id"], u), c["id"], u, reminder=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[review reminder] {e}")
+                break
+    for r in citations.due(now):
+        try:
+            citations.recheck(r["id"], r["user_id"])
+        except Exception as e:  # noqa: BLE001
+            print(f"[citations] business {r['id']}: {e}")
+
+
+def set_loop(loop_) -> None:
+    global _main_loop
+    _main_loop = loop_
+
+
+async def _audit_and_compare(p: dict, url: str) -> None:
+    prev = db.query_one("SELECT health_score, summary FROM audits WHERE user_id=? AND start_url=? AND status='done' ORDER BY id DESC LIMIT 1",
+                        (p["user_id"], url))
+    aid = audit.start_audit(url, config.AUDIT_MAX_PAGES, p["user_id"])
+    for _ in range(720):
+        await asyncio.sleep(5)
+        a = db.query_one("SELECT status, health_score, summary FROM audits WHERE id=?", (aid,))
+        if a["status"] != "running":
+            break
+    if not a or a["status"] != "done" or not prev:
+        return
+    new_err = json.loads(a["summary"]).get("errors", 0)
+    old_err = json.loads(prev["summary"] or "{}").get("errors", 0)
+    if (a["health_score"] or 0) <= (prev["health_score"] or 0) - 5 or new_err > old_err:
+        notify.alert(p["user_id"], "audit", f"Site health dropped on {p['domain']}: {prev['health_score']} → {a['health_score']}",
+                     f"Errors: {old_err} → {new_err}", f"#/audit?id={aid}", p["id"])
+    else:
+        notify.alert(p["user_id"], "audit", f"Weekly audit done for {p['domain']}: health {a['health_score']}",
+                     f"Errors: {new_err}", f"#/audit?id={aid}", p["id"], email=False)

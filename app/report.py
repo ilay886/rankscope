@@ -1,0 +1,127 @@
+"""Project summary used by the dashboard and the weekly report email."""
+import json
+import time
+
+from . import db, free, google, notify
+
+
+def _ctr(pos: int) -> float:
+    curve = [0.28, 0.15, 0.11, 0.08, 0.07, 0.05, 0.04, 0.03, 0.025, 0.02]
+    return curve[pos - 1] if pos <= 10 else (0.01 if pos <= 20 else 0.0)
+
+
+def rankings(pid: int, days: int = 90) -> dict:
+    p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
+    comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
+    since = time.time() - days * 86400
+    kws = db.query("SELECT id, keyword FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (pid,))
+    week_ago = time.time() - 7 * 86400
+    for k in kws:
+        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack FROM rank_history WHERE keyword_id=? AND checked>? ORDER BY checked", (k["id"], since))
+        k["history"] = hist
+        k["aio"] = hist[-1]["aio"] if hist else None
+        k["aio_cited"] = hist[-1]["aio_cited"] if hist else None
+        k["position"] = hist[-1]["position"] if hist else None
+        k["url"] = hist[-1]["url"] if hist else None
+        k["pack"] = hist[-1].get("pack") if hist else None  # place in Google's map pack (top 3 businesses)
+        prev = hist[-2]["position"] if len(hist) > 1 else None
+        k["change"] = (prev - k["position"]) if (prev and k["position"]) else None
+        wk = [h for h in hist if h["checked"] <= week_ago]
+        k["week_change"] = (wk[-1]["position"] - k["position"]) if (wk and wk[-1]["position"] and k["position"]) else None
+        k["best"] = min((h["position"] for h in hist if h["position"]), default=None)
+        k["competitors"] = {}
+        for c in comps:
+            row = db.query_one("SELECT position FROM competitor_ranks WHERE keyword_id=? AND domain=? ORDER BY checked DESC LIMIT 1", (k["id"], c))
+            k["competitors"][c] = row["position"] if row else None
+    ranked = [k["position"] for k in kws if k["position"]]
+
+    def vis(positions, n):
+        return round(sum(_ctr(x) for x in positions if x) / max(1, n) / 0.28 * 100, 1) if n else 0
+
+    comp_stats = {c: {"visibility": vis([k["competitors"].get(c) for k in kws], len(kws)),
+                      "top10": sum(1 for k in kws if (k["competitors"].get(c) or 99) <= 10)} for c in comps}
+    # daily average & visibility history
+    daily: dict[str, list] = {}
+    for k in kws:
+        for h in k["history"]:
+            d = time.strftime("%Y-%m-%d", time.localtime(h["checked"]))
+            daily.setdefault(d, []).append(h["position"])
+    trend = [{"date": d, "avg": (round(sum(x for x in v if x) / len([x for x in v if x]), 1) if any(v) else None),
+              "visibility": vis(v, len(v))} for d, v in sorted(daily.items())]
+    return {"keywords": kws, "competitors": comps, "competitor_stats": comp_stats, "trend": trend, "stats": {
+        "tracked": len(kws), "top3": sum(1 for x in ranked if x <= 3), "top10": sum(1 for x in ranked if x <= 10),
+        "top100": len(ranked), "avg_position": round(sum(ranked) / len(ranked), 1) if ranked else None,
+        "visibility": vis(ranked, len(kws))}}
+
+
+def dashboard(pid: int, user: dict) -> dict:
+    p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
+    r = rankings(pid, 90)
+    out = {"project": p, "rankings": {"stats": r["stats"], "trend": r["trend"][-60:], "competitor_stats": r["competitor_stats"],
+                                      "movers": sorted([k for k in r["keywords"] if k["week_change"]], key=lambda k: -abs(k["week_change"]))[:8]}}
+    site = free.gsc_site_for(user["id"], p["domain"])
+    out["gsc"] = None
+    if site:
+        try:
+            g = google.gsc_report(user["id"], site, 28)
+            out["gsc"] = {"site": site, "totals": g["totals"], "previous": g["previous"], "daily": g["daily"],
+                          "striking": len(g["striking"]), "top_queries": g["queries"][:8]}
+        except google.GoogleError as e:
+            out["gsc"] = {"error": str(e)}
+    out["ga"] = None
+    if p.get("ga_property"):
+        try:
+            a = google.ga_report(user["id"], p["ga_property"], 28)
+            out["ga"] = {"organic": a["organic"], "organic_share": a["organic_share"], "total": a["total_sessions"], "daily": a["daily"]}
+        except google.GoogleError as e:
+            out["ga"] = {"error": str(e)}
+    au = db.query_one("SELECT id, health_score, summary, finished FROM audits WHERE user_id=? AND status='done' AND (start_url LIKE ? OR start_url LIKE ?) "
+                      "ORDER BY id DESC LIMIT 1", (user["id"], f"%://{p['domain']}%", f"%://www.{p['domain']}%"))
+    if au:
+        s = json.loads(au["summary"] or "{}")
+        out["audit"] = {"id": au["id"], "health": au["health_score"], "errors": s.get("errors"), "warnings": s.get("warnings"),
+                        "pages": s.get("pages"), "finished": au["finished"]}
+    else:
+        out["audit"] = None
+    ix = db.query_one("SELECT id, results, created FROM index_checks WHERE user_id=? AND site LIKE ? AND status='done' ORDER BY id DESC LIMIT 1",
+                      (user["id"], f"%{p['domain']}%"))
+    if ix:
+        res = json.loads(ix["results"] or "[]")
+        out["index"] = {"id": ix["id"], "checked": len(res), "indexed": sum(1 for x in res if x.get("verdict") == "PASS"), "created": ix["created"]}
+    else:
+        out["index"] = None
+    sp = db.query_one("SELECT data, created FROM speed_tests WHERE user_id=? AND url LIKE ? AND strategy='mobile' ORDER BY id DESC LIMIT 1",
+                      (user["id"], f"%{p['domain']}%"))
+    out["speed"] = {**json.loads(sp["data"]), "created": sp["created"]} if sp else None
+    out["alerts"] = db.query("SELECT * FROM alerts WHERE user_id=? AND project_id=? ORDER BY ts DESC LIMIT 8", (user["id"], pid))
+    out["monitors"] = db.query("SELECT id, url, label, last_check FROM monitors WHERE user_id=? AND project_id=?", (user["id"], pid))
+    return out
+
+
+def weekly_report(pid: int, user: dict) -> dict:
+    d = dashboard(pid, user)
+    p = d["project"]
+    st = d["rankings"]["stats"]
+    rows = "".join(f"<tr><td>{k['keyword']}</td><td style='text-align:right'>{k['position'] or '—'}</td>"
+                   f"<td style='text-align:right;color:{'#1a9e5c' if (k['week_change'] or 0) > 0 else '#d93f3f'}'>{('▲' if k['week_change'] > 0 else '▼') + str(abs(k['week_change']))}</td></tr>"
+                   for k in d["rankings"]["movers"])
+    g = d["gsc"] if d["gsc"] and "totals" in d["gsc"] else None
+    html = notify.wrap(
+        f"<h2 style='margin:0'>Weekly report · {p['name']}</h2><p style='color:#5b6272'>{p['domain']} · {time.strftime('%B %d, %Y')}</p>"
+        f"<table style='width:100%;border-collapse:collapse'><tr>"
+        f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['visibility']}%</b><br><small>Visibility</small></td>"
+        f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['top10']}</b><br><small>Keywords in top 10</small></td>"
+        f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['avg_position'] or '—'}</b><br><small>Avg. position</small></td>"
+        + (f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{g['totals']['clicks']:,}</b><br><small>Google clicks (28d)</small></td>" if g else "")
+        + (f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{d['audit']['health']}</b><br><small>Site health</small></td>" if d["audit"] else "")
+        + "</tr></table>"
+        + (f"<h3>Biggest moves this week</h3><table style='width:100%'>{rows}</table>" if rows else "<p>No ranking changes this week.</p>")
+        + (f"<h3>Alerts</h3><ul>{''.join('<li>' + a['title'] + '</li>' for a in d['alerts'][:6])}</ul>" if d["alerts"] else ""))
+    db.execute("INSERT INTO reports(project_id, created, data) VALUES (?,?,?)", (pid, time.time(), json.dumps({"html": html})))
+    db.execute("UPDATE projects SET last_report=? WHERE id=?", (time.time(), pid))
+    if notify.email_enabled() and user.get("email_alerts", 1):
+        try:
+            notify.send_email(f"RankScope weekly report · {p['name']}", html)
+        except Exception as e:  # noqa: BLE001
+            print(f"[report email] {e}")
+    return {"html": html}

@@ -1,0 +1,23 @@
+# Render blueprint: New → Blueprint → pick this repo. Creates the RankScope web service with a disk.
+services:
+  - type: web
+    name: rankscope
+    runtime: docker
+    plan: starter          # $7/month. The free plan sleeps and blocks email, so Autopilot and outreach wouldn't work.
+    region: virginia
+    healthCheckPath: /healthz
+    autoDeploy: true
+    disk:
+      name: rankscope-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SETUP_CODE
+        generateValue: true
+      - key: DB_PATH
+        value: /data/rankscope.db
+      # Render's proxy sits in front of the app: trust its X-Forwarded-* headers (https, client IP)
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
+      - key: TRUST_PROXY
+        value: "true"

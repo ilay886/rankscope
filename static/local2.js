@@ -1,0 +1,212 @@
+// ===== BrightLocal-style local tools: Local Audit, Citations, Reviews from all sites, Get Reviews =====
+const tick = (v) => (v === true ? '<span class="up" title="Matches">✓</span>' : v === false ? '<span class="down" title="Different">✕</span>' : '<span class="muted" title="Not shown">–</span>');
+const CIT_ST = {
+  correct: ['<span class="chip transactional">Correct</span>', 0], wrong: ['<span class="chip error">Wrong details</span>', 1],
+  unverified: ['<span class="chip warning">Check by hand</span>', 2], missing: ['<span class="chip">Not listed</span>', 3],
+  manual: ['<span class="chip informational">Check by hand</span>', 4], error: ['<span class="chip">Couldn\'t check</span>', 5],
+};
+const sevChip = { high: '<span class="chip error">High</span>', medium: '<span class="chip warning">Medium</span>', low: '<span class="chip">Low</span>' };
+const dfsNote = () => (STATUS.dfs ? "" : `<div class="card vol-note" style="margin-bottom:16px">Connect DataForSEO in <a href="#/settings">Settings</a> for the full checks (real Google results, Google reviews without waiting for Google's approval, competitor data). Without it RankScope uses free search, which finds less.</div>`);
+
+// ---------- Citations ----------
+async function citationsTab(b, el, p) {
+  el.innerHTML = loading("Checking ~35 directories for your name, address and phone… (about 30–60 seconds the first time)");
+  let r;
+  try { r = await api(`/api/local/businesses/${b.id}/citations${p.refresh ? "?refresh=1" : ""}`); } catch (e) { el.innerHTML = errorBox(e); return; }
+  const f = p.f || "all";
+  const rows = r.rows.filter((x) => f === "all" || (f === "fix" ? ["wrong", "unverified", "manual"].includes(x.status) || x.duplicates : x.status === f))
+    .sort((a, c) => CIT_ST[a.status][1] - CIT_ST[c.status][1]);
+  const napText = [r.nap.name, r.nap.address, r.nap.phone, r.nap.website].filter(Boolean).join("\n");
+  el.innerHTML = `${dfsNote()}<div class="kpis">${kpi("Citation score", `<span style="color:${scoreColor(r.score)}">${r.score}</span>/100`, "listed + accurate", true)}
+      ${kpi("Listed on", `${r.found} / ${r.checked}`, "directories checked")}${kpi("Correct", r.correct, "name, address & phone match")}
+      ${kpi("Wrong details", r.wrong, "fix these first")}${kpi("Not listed", r.missing, "add these")}</div>
+    <div class="grid g2" style="grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)">
+      <div class="card"><h2>Your official details (NAP)</h2><p class="muted" style="margin-top:0;font-size:12px">Use exactly this everywhere: same spelling, same phone, same address format as Google.</p>
+        <table><tr><td>Name</td><td><b>${esc(r.nap.name)}</b></td></tr><tr><td>Address</td><td>${esc(r.nap.address || "—")}</td></tr><tr><td>Phone</td><td>${esc(r.nap.phone || "—")}</td></tr><tr><td>Website</td><td>${esc(r.nap.website || "—")}</td></tr></table>
+        <button class="btn secondary small" style="margin-top:10px" id="napCopy">Copy details</button></div>
+      <div class="card"><h2>How to read this</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7">
+        <li><b>Wrong details</b>: the listing shows a different phone or address. Google trusts you less when your details disagree — log in and fix it.</li>
+        <li><b>Not listed</b>: add a free listing with the details on the left (button opens the right page).</li>
+        <li><b>Check by hand</b>: the site hides details from robots. Open it, check, then mark it.</li>
+        <li>Re-checked automatically every month${STATUS.dfs ? " (about 10¢ in DataForSEO per check)" : " when DataForSEO is connected"}; you get an alert when something changes.</li></ul></div></div>
+    <div class="card section"><div class="card-head"><h2>Directories</h2><span class="muted" style="font-size:12px">Checked ${ago(r.fetched)} via ${esc(r.source || "search")} · <a href="#/local?id=${b.id}&tab=listings&refresh=1">re-check now</a></span></div>
+      <div class="tabs" style="margin:0 0 10px;border:0">${[["all", "All"], ["fix", "Needs attention"], ["missing", "Not listed"], ["correct", "Correct"]].map(([k, l]) => `<a class="tab ${k === f ? "active" : ""}" href="#/local?id=${b.id}&tab=listings&f=${k}">${l}</a>`).join("")}</div>
+      ${r.changes?.length ? `<div class="ok-box" style="margin-bottom:10px">Changes since last check: ${r.changes.map(esc).join(" · ")}</div>` : ""}
+      <div id="citT"></div></div>
+    <div id="kitBox"></div>`;
+  $("#napCopy").onclick = () => copyText(napText);
+  makeTable($("#citT"), { csv: `${b.title}-citations`, pageSize: 60, rows, empty: "Nothing in this filter.", columns: [
+    { key: "directory", label: "Directory", render: (x) => `<b>${esc(x.directory)}</b><div class="muted" style="font-size:11px">${esc(x.group)}</div>` },
+    { key: "status", label: "Status", value: (x) => CIT_ST[x.status][1], render: (x) => CIT_ST[x.status][0] + (x.submitted ? ' <span class="chip">Submitted</span>' : "") },
+    { key: "name", label: "Name", render: (x) => (x.status === "missing" || x.status === "manual" ? "" : tick(x.name)) },
+    { key: "address", label: "Address", render: (x) => (x.status === "missing" || x.status === "manual" ? "" : tick(x.address)) },
+    { key: "phone", label: "Phone", render: (x) => (x.status === "missing" || x.status === "manual" ? "" : tick(x.phone)) },
+    { key: "rating", label: "Rating", num: true, value: (x) => x.rating || 0, render: (x) => (x.rating ? `${x.rating}★ <span class="muted">(${num(x.votes || 0)})</span>` : '<span class="muted">—</span>') },
+    { key: "note", label: "Details", render: (x) => `<span class="muted" style="font-size:12px">${esc(x.note)}</span>` },
+    { key: "act", label: "", render: (x) => `<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">${x.status === "wrong" ? "Fix it" : "View"} ↗</a>` : x.status === "missing" ? `<a class="btn small" href="${esc(x.add_url)}" target="_blank" rel="noopener">Add listing ↗</a>` : `<a class="btn secondary small" href="${esc(x.add_url)}" target="_blank" rel="noopener">Open ↗</a>`}
+        ${x.status === "missing" && !x.submitted ? `<button class="btn secondary small" data-mk="${esc(x.directory)}" data-st="submitted">I submitted it</button>` : ""}
+        ${["wrong", "unverified", "manual"].includes(x.status) ? `<button class="btn secondary small" data-mk="${esc(x.directory)}" data-st="done">Correct now</button>` : ""}</div>` }] });
+  el.querySelectorAll("[data-mk]").forEach((x) => (x.onclick = async () => {
+    await api(`/api/local/businesses/${b.id}/citations/mark`, { method: "POST", body: { directory: x.dataset.mk, status: x.dataset.st } });
+    toast(x.dataset.st === "submitted" ? "Marked as submitted. RankScope checks it again next month." : "Marked as correct."); bizView(b.id, "listings", { f });
+  }));
+  if (typeof syncCenter === "function") { const k = document.createElement("div"); $("#kitBox").appendChild(k); kitOnly(b, k); }
+}
+// the AI listing kit (descriptions/categories to paste into directories) from the old sync center
+async function kitOnly(b, box) {
+  box.className = "card section";
+  const draw = async () => {
+    const r = await api(`/api/local/businesses/${b.id}/sync`);
+    const k = r.kit;
+    box.innerHTML = `<div class="card-head"><div><h2>✨ Listing kit</h2><p class="muted" style="margin:2px 0 0;font-size:13px">Ready-to-paste descriptions, categories and services for new listings.</p></div>
+      <button class="btn ${k ? "secondary" : ""} small" id="kitGo">${k ? "Rewrite" : "Create"} with AI</button></div>
+      ${k ? `<div class="kit">${[["Short description", k.short_en || k.short], ["Long description", k.long_en || k.long], ["Categories", (k.categories || []).join(", ")], ["Services", (k.services || []).join(", ")]]
+        .map(([l, v]) => `<div class="kit-item"><b>${l}</b><p dir="auto">${esc(v || "")}</p><button class="link-btn" data-c="${esc(v || "")}">Copy</button></div>`).join("")}</div>` : '<p class="muted" style="margin:0">Create it once, then copy from here every time you add a listing.</p>'}`;
+    box.querySelectorAll("[data-c]").forEach((x) => (x.onclick = () => copyText(x.dataset.c)));
+    $("#kitGo").onclick = async () => { if (typeof aiGuard === "function" && !aiGuard()) return; $("#kitGo").disabled = true; $("#kitGo").textContent = "Writing…"; try { await api(`/api/local/businesses/${b.id}/kit`, { method: "POST" }); } catch (e) { toast(e.message, true); } draw(); };
+  };
+  try { await draw(); } catch (e) { box.innerHTML = errorBox(e); }
+}
+
+// ---------- Ratings on all review sites (top of the Reviews tab) ----------
+async function reviewSitesCard(b, box, refresh) {
+  box.className = "card";
+  box.style.marginBottom = "16px";
+  box.innerHTML = `<h2>⭐ Your ratings on every review site</h2>${loading("Looking up your ratings on Google, Yelp, Facebook, BBB, Angi, Houzz…")}`;
+  let r;
+  try { r = await api(`/api/local/businesses/${b.id}/review-sites${refresh ? "?refresh=1" : ""}`); } catch (e) { box.innerHTML = `<h2>⭐ Your ratings on every review site</h2>${errorBox(e)}`; return; }
+  box.innerHTML = `<div class="card-head"><h2>⭐ Your ratings on every review site</h2><span class="muted" style="font-size:12px">${r.average ? `<b style="color:var(--ink)">${r.average}★ average</b> across ${num(r.total_reviews)} reviews on ${r.rated_sites} sites · ` : ""}updated ${ago(r.fetched)} · <a href="#" id="rsRef">refresh</a></span></div>
+    <div class="site-ratings">${r.sites.map((s) => `<a class="site-rating" href="${esc(s.url || "#")}" target="_blank" rel="noopener"><b>${esc(s.site)}</b>
+      ${s.rating ? `<span>${stars(s.rating)} ${s.rating}</span><small>${num(s.votes || 0)} reviews</small>` : `<span class="muted">Listed</span><small>no rating shown</small>`}</a>`).join("")}</div>
+    ${r.sites.length < 3 ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Only found on ${r.sites.length} review site${r.sites.length === 1 ? "" : "s"}. Homeowners check Yelp, Angi, BBB and Houzz too — add listings in the <a href="#/local?id=${b.id}&tab=listings&f=missing">Citations</a> tab.</p>` : ""}`;
+  $("#rsRef").onclick = (e) => { e.preventDefault(); reviewSitesCard(b, box, true); };
+}
+
+// ---------- Get Reviews: customers, requests, widget ----------
+const REQ_ST = { new: ["Not asked", ""], sent: ["Asked", "informational"], reminded: ["Reminded", "informational"], clicked: ["Clicked link", "commercial"], reviewed: ["Reviewed ✓", "transactional"], opted_out: ["Opted out", "error"] };
+async function requestsTab(b, el, p) {
+  el.innerHTML = loading();
+  let r;
+  try { r = await api(`/api/local/businesses/${b.id}/customers`); } catch (e) { el.innerHTML = errorBox(e); return; }
+  const s = r.stats, t = r.template;
+  const waLink = (c) => `https://wa.me/${(c.phone || "").replace(/\D/g, "").replace(/^(\d{10})$/, "1$1")}?text=${encodeURIComponent(c.sms)}`;
+  const smsLink = (c) => `sms:${(c.phone || "").replace(/[^\d+]/g, "")}?&body=${encodeURIComponent(c.sms)}`;
+  el.innerHTML = `<div class="kpis">${kpi("Customers", s.total, `${s.new} not asked yet`, true)}${kpi("Asked", s.asked, `${s.reminded} got a reminder`)}
+      ${kpi("Clicked the link", r.tracked ? s.clicked + s.reviewed : "—", r.tracked ? (s.click_rate != null ? s.click_rate + "% of asked" : "") : "tracked when RankScope is online")}
+      ${kpi("Reviewed", s.reviewed, "you mark these")}${kpi("Emails today", `${r.sent_today}/${r.daily_cap}`, "daily limit keeps Gmail happy")}</div>
+    ${r.email_ready ? "" : `<div class="card vol-note" style="margin-bottom:16px">Set up your Gmail in <a href="#/settings">Settings → Email alerts</a> to email requests. Texts and WhatsApp work right away.</div>`}
+    <div class="grid g2" style="grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)">
+      <div class="card"><h2>Add customers</h2><p class="muted" style="margin-top:0;font-size:13px">One per line: name, email and/or phone. Paste straight from a spreadsheet.</p>
+        <textarea id="custIn" style="width:100%;min-height:120px" placeholder="Dana Cohen, dana@gmail.com, 215-555-0100&#10;Mike Smith, (484) 555-0142"></textarea>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn" id="custAdd">Add customers</button>
+          ${s.new && r.email_ready ? `<button class="btn secondary" id="sendNew">✉ Email all ${s.new} new</button>` : ""}</div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:13px"><input type="checkbox" id="autoRem" ${r.auto ? "checked" : ""}> Send one friendly reminder after ${4} days if they haven't clicked</label></div>
+      <div class="card"><div class="card-head"><h2>Your messages</h2><button class="btn secondary small" id="tplSave">Save</button></div>
+        <p class="muted" style="margin-top:0;font-size:12px">{first} = first name, {business} = ${esc(b.title)}, {link} = your Google review link. Asking every customer (not just happy ones) keeps you within Google's rules.</p>
+        <div class="form-grid" style="max-width:none"><label>Email subject<input type="text" id="tSub" value="${esc(t.subject)}"></label>
+          <label>Email<textarea id="tBody" style="min-height:140px">${esc(t.body)}</textarea></label>
+          <label>Text / WhatsApp<textarea id="tSms" style="min-height:60px">${esc(t.sms)}</textarea></label>
+          <label>Reminder email<textarea id="tRem" style="min-height:90px">${esc(t.reminder)}</textarea></label></div></div></div>
+    <div class="card section"><h2>Customers</h2><div id="custT"></div>
+      ${srcNote("Email goes from your own Gmail. Text and WhatsApp buttons open the message ready to send on this device; RankScope marks the customer as asked. Mark people as “Reviewed” when you see their review.")}</div>
+    <div class="grid g2 section" style="grid-template-columns:220px minmax(0,1fr)">
+      <div class="card" style="text-align:center"><h2>QR card</h2><div class="qr-box" id="qr2"></div><button class="btn secondary small" id="qrdl2" style="width:100%;margin-top:8px">Download QR code</button>
+        <p class="muted" style="font-size:11px">Print it on invoices, yard signs and truck magnets.</p></div>
+      <div class="card"><div class="card-head"><h2>Reviews widget for your website</h2><button class="btn secondary small" id="wCopy">Copy code</button></div>
+        <p class="muted" style="margin-top:0;font-size:13px">Shows your Google rating, 3 recent 4–5★ reviews and a “Write a review” button. Paste the code into your site (WordPress: a “Custom HTML” block). No scripts, nothing slows your site down. Copy it again now and then to refresh the reviews.</p>
+        <iframe id="wPrev" title="Widget preview" style="width:100%;height:330px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe></div></div>`;
+  makeTable($("#custT"), { csv: `${b.title}-customers`, pageSize: 25, rows: r.items, empty: "No customers yet — add your recent jobs above.", columns: [
+    { key: "name", label: "Customer", render: (c) => `<b>${esc(c.name || "—")}</b><div class="muted" style="font-size:12px">${esc([c.email, c.phone].filter(Boolean).join(" · "))}</div>` },
+    { key: "status", label: "Status", render: (c) => `<span class="chip ${REQ_ST[c.status][1]}">${REQ_ST[c.status][0]}</span>${c.sent_at ? `<div class="muted" style="font-size:11px">asked ${ago(c.sent_at)}${c.channel ? " by " + esc(c.channel) : ""}</div>` : ""}` },
+    { key: "act", label: "", render: (c) => `<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+        ${c.email && r.email_ready && c.status !== "opted_out" ? `<button class="btn small ${c.sent_at ? "secondary" : ""}" data-send="${c.id}" ${c.sent_at && c.reminded_at ? "disabled" : ""}>${c.sent_at ? (c.reminded_at ? "Reminded" : "Send reminder") : "Email"}</button>` : ""}
+        ${c.phone && c.status !== "opted_out" ? `<a class="btn secondary small" data-ch="whatsapp" data-id="${c.id}" href="${waLink(c)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn secondary small" data-ch="text" data-id="${c.id}" href="${smsLink(c)}">Text</a>` : ""}
+        <select data-mark="${c.id}" class="small"><option value="">More…</option><option value="reviewed">Mark reviewed</option><option value="sent">Mark asked</option><option value="opted_out">Opted out</option><option value="del">Remove</option></select></div>` }] });
+  $("#custAdd").onclick = async () => {
+    try { const x = await api(`/api/local/businesses/${b.id}/customers`, { method: "POST", body: { text: $("#custIn").value } }); toast(`Added ${x.added} customer${x.added === 1 ? "" : "s"}${x.parsed > x.added ? ` (${x.parsed - x.added} already there)` : ""}.`); requestsTab(b, el, p); }
+    catch (e) { toast(e.message, true); }
+  };
+  if ($("#sendNew")) $("#sendNew").onclick = async () => {
+    $("#sendNew").disabled = true; $("#sendNew").textContent = "Sending…";
+    const x = await api(`/api/local/businesses/${b.id}/customers/send-new`, { method: "POST" });
+    toast(x.error ? `Sent ${x.sent}. ${x.error}` : `Sent ${x.sent} review request${x.sent === 1 ? "" : "s"}.`, !!x.error); requestsTab(b, el, p);
+  };
+  $("#autoRem").onchange = async () => { await api(`/api/local/businesses/${b.id}/customers/template`, { method: "POST", body: { auto_remind: $("#autoRem").checked } }); toast("Saved."); };
+  $("#tplSave").onclick = async () => {
+    try { await api(`/api/local/businesses/${b.id}/customers/template`, { method: "POST", body: { subject: $("#tSub").value, body: $("#tBody").value, sms: $("#tSms").value, reminder: $("#tRem").value } }); toast("Messages saved."); requestsTab(b, el, p); }
+    catch (e) { toast(e.message, true); }
+  };
+  el.querySelectorAll("[data-send]").forEach((x) => (x.onclick = async () => {
+    const c = r.items.find((i) => String(i.id) === x.dataset.send);
+    x.disabled = true; x.textContent = "Sending…";
+    try { await api(`/api/local/businesses/${b.id}/customers/${c.id}/send`, { method: "POST", body: { reminder: !!c.sent_at } }); toast(`Sent to ${c.name || c.email}.`); requestsTab(b, el, p); }
+    catch (e) { toast(e.message, true); x.disabled = false; x.textContent = c.sent_at ? "Send reminder" : "Email"; }
+  }));
+  el.querySelectorAll("[data-ch]").forEach((x) => (x.onclick = () => { api(`/api/local/businesses/${b.id}/customers/${x.dataset.id}/mark`, { method: "POST", body: { status: "sent", channel: x.dataset.ch } }).then(() => setTimeout(() => requestsTab(b, el, p), 800)); }));
+  el.querySelectorAll("[data-mark]").forEach((x) => (x.onchange = async () => {
+    if (!x.value) return;
+    if (x.value === "del") await api(`/api/local/businesses/${b.id}/customers/${x.dataset.mark}`, { method: "DELETE" });
+    else await api(`/api/local/businesses/${b.id}/customers/${x.dataset.mark}/mark`, { method: "POST", body: { status: x.value } });
+    requestsTab(b, el, p);
+  }));
+  const link = b.review_link;
+  if (window.qrcode && link) {
+    const q = qrcode(0, "M"); q.addData(link); q.make();
+    $("#qr2").innerHTML = q.createImgTag(5, 8);
+    $("#qrdl2").onclick = () => { const a = document.createElement("a"); a.href = q.createDataURL(10, 16); a.download = `${b.title}-review-qr.gif`; a.click(); };
+  }
+  try {
+    const w = await api(`/api/local/businesses/${b.id}/widget`);
+    $("#wPrev").srcdoc = `<body style="margin:0">${w.html}</body>`;
+    $("#wCopy").onclick = () => copyText(w.html);
+  } catch (e) { $("#wPrev").replaceWith(Object.assign(document.createElement("div"), { innerHTML: errorBox(e) })); }
+}
+
+// ---------- Local Search Audit ----------
+const SEC_LABEL = { profile: "Google Business Profile", reviews: "Reviews", citations: "Citations", rankings: "Map rankings", website: "Website" };
+async function localAuditTab(b, el, p) {
+  let r;
+  try { r = await api(`/api/local/businesses/${b.id}/audit`); } catch (e) { el.innerHTML = errorBox(e); return; }
+  const runIt = async () => {
+    el.innerHTML = loading("Running your Local Search Audit: Business Profile, reviews vs competitors, ~35 directories, map rankings and your website… (1–2 minutes)");
+    try { r = await api(`/api/local/businesses/${b.id}/audit`, { method: "POST" }); draw(); } catch (e) { el.innerHTML = errorBox(e); }
+  };
+  const draw = () => {
+    if (r.empty) {
+      el.innerHTML = `${dfsNote()}<div class="card" style="text-align:center;padding:40px"><h2>Local Search Audit</h2>
+        <p class="muted" style="max-width:560px;margin:0 auto 16px">One report on everything that decides whether you show up in Google Maps: your Business Profile, reviews compared with your top competitors, your listings on ~35 directories, map rankings and your website. With a clear list of what to fix first.</p>
+        <button class="btn" id="laRun">Run the audit</button></div>`;
+      $("#laRun").onclick = runIt;
+      return;
+    }
+    const sec = r.sections;
+    el.innerHTML = `<div class="card audit-hero"><div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap">
+        ${gauge(r.score, "Local SEO score", 130)}
+        <div style="flex:1;min-width:240px"><div class="muted" style="font-size:12px">Grade</div><div style="font-size:40px;font-weight:700;line-height:1;color:${scoreColor(r.score)}">${r.grade}</div>
+          <p class="muted" style="margin:6px 0 0;font-size:13px">${esc(r.business.title)} · ${esc(r.business.category || "")} · ${esc(r.business.address || "")}<br>Audited ${ago(r.fetched)} · <a href="#" id="laAgain">run again</a> · <a href="#" id="laPrint">save as PDF</a></p></div></div>
+        ${r.summary ? `<div class="ai-summary" style="margin-top:14px;white-space:pre-line;font-size:14px;line-height:1.6">${esc(r.summary)}</div>` : ""}</div>
+      <div class="audit-secs section">${Object.entries(SEC_LABEL).map(([k, l]) => { const s = sec[k] || {}; return `<div class="card audit-sec"><div class="muted" style="font-size:12px">${l}</div>
+        <div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:26px;color:${scoreColor(s.score)}">${s.score ?? "—"}</b><span class="muted">${s.score != null ? "/100 · " + s.grade : ""}</span></div>
+        <div class="muted" style="font-size:12px">${secLine(k, s)}</div></div>`; }).join("")}</div>
+      <div class="card section"><h2>What to fix, in order</h2>${r.issues.length ? r.issues.map((i) => `<div class="check-row"><span>${sevChip[i.severity]}</span><div><b>${esc(i.text)}</b><div style="font-size:13px;margin-top:3px">👉 ${esc(i.fix)}</div>
+        <a href="#/local?id=${b.id}&tab=${{ profile: "profile", reviews: "requests", citations: "listings", rankings: "map", website: "listings" }[i.section]}" style="font-size:12px">Open ${SEC_LABEL[i.section]} →</a></div></div>`).join("") : '<p class="muted">Nothing important to fix. 🎉</p>'}</div>
+      ${r.competitors?.length ? `<div class="card section"><h2>You vs. the Google Maps top results</h2><p class="muted" style="margin-top:0;font-size:12px">For “${esc(b.category || "your category")}” near your address.</p><div id="laComp"></div></div>` : ""}`;
+    $("#laAgain").onclick = (e) => { e.preventDefault(); runIt(); };
+    $("#laPrint").onclick = (e) => { e.preventDefault(); window.print(); };
+    if (r.competitors?.length) makeTable($("#laComp"), { csv: `${b.title}-map-competitors`, pageSize: 10, rows: r.competitors, columns: [
+      { key: "rank", label: "#", num: true }, { key: "title", label: "Business", render: (c) => `<b>${esc(c.title)}</b>${c.mine ? ' <span class="chip transactional">You</span>' : ""}<div class="muted" style="font-size:11px">${esc(c.category || "")}</div>` },
+      { key: "rating", label: "Rating", num: true, render: (c) => (c.rating ? `${c.rating}★` : "—") }, { key: "votes", label: "Reviews", num: true, render: (c) => num(c.votes || 0) },
+      { key: "photos", label: "Photos", num: true, render: (c) => (c.photos != null ? num(c.photos) : "—") }, { key: "domain", label: "Website", render: (c) => esc(c.domain || "—") }] });
+  };
+  draw();
+}
+function secLine(k, s) {
+  if (s.error) return esc(s.error);
+  if (s.note) return esc(s.note);
+  if (k === "profile") return s.info ? `${esc(s.info.category || "No category")} · ${s.info.total_photos ?? "?"} photos${s.info.is_claimed === false ? " · <b style='color:#d93f3f'>not claimed</b>" : ""}` : "";
+  if (k === "reviews") return s.rating ? `${s.rating}★ · ${num(s.count)} reviews · ${s.recent_90d} in 90 days${s.competitor_median_reviews ? ` · competitors ~${num(s.competitor_median_reviews)}` : ""}` : "No rating";
+  if (k === "citations") return `${s.found}/${s.checked} listed · ${s.correct} correct · ${s.wrong} wrong`;
+  if (k === "rankings") return `“${esc(s.keyword)}” · avg. rank ${s.avg_rank} · top 3 in ${s.top3_share}%`;
+  if (k === "website") return [s.phone ? "phone ✓" : "phone ✕", s.address ? "address ✓" : "address ✕", s.schema ? "schema ✓" : "schema ✕"].join(" · ");
+  return "";
+}
