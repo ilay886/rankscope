@@ -210,3 +210,85 @@ function secLine(k, s) {
   if (k === "website") return [s.phone ? "phone ✓" : "phone ✕", s.address ? "address ✓" : "address ✕", s.schema ? "schema ✓" : "schema ✕"].join(" · ");
   return "";
 }
+
+// ---------- Local Keyword Finder: real Google monthly searches for every service × town ----------
+views.localkw = async (p) => {
+  view.innerHTML = loading("Loading…");
+  let d, projects, bizs;
+  try { [d, projects, bizs] = await Promise.all([api("/api/localkw/defaults"), api("/api/projects"), api("/api/local/businesses")]); }
+  catch (e) { view.innerHTML = errorBox(e); return; }
+  const saved = store.get("localkw", null);
+  const services = saved?.services || d.services, towns = saved?.towns || d.towns;
+  view.innerHTML = `<h1>Local Keyword Finder</h1>
+    <p class="sub">Which searches have the most customers in your towns — for your Google Maps listings and your website. Real monthly Google searches (Google Ads data via DataForSEO).</p>
+    ${d.ready ? "" : `<div class="card vol-note" style="margin-bottom:16px">Connect <b>DataForSEO</b> in <a href="#/settings">Settings</a> first — that's where the search volumes come from.</div>`}
+    <div class="card section"><div class="grid g2">
+      <label>Your services <span class="muted">(one per line)</span><textarea id="lkS" rows="9">${esc(services.join("\n"))}</textarea></label>
+      <label>Your towns <span class="muted">(one per line, "Town, PA")</span><textarea id="lkT" rows="9">${esc(towns.join("\n"))}</textarea></label></div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="lkN" checked style="width:auto"> Also check "near me" and plain searches made from inside each town (these trigger the Google Maps results)</label>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="btn" id="lkGo">Find keywords</button>
+        <span class="muted" style="font-size:12px" id="lkCost"></span></div></div>
+    <div id="lkOut"></div>`;
+  const lines = (id) => $(id).value.split("\n").map((x) => x.trim()).filter(Boolean);
+  const cost = () => { const s = lines("#lkS").length, t = lines("#lkT").length; $("#lkCost").textContent = `${s} services × ${t} towns · about $${(0.09 * (1 + t)).toFixed(2)} from your DataForSEO balance (cached 30 days — re-running is free)`; };
+  $("#lkS").oninput = $("#lkT").oninput = cost; cost();
+  $("#lkGo").onclick = async () => {
+    const body = { services: lines("#lkS"), towns: lines("#lkT"), near_me: $("#lkN").checked };
+    store.set("localkw", { services: body.services, towns: body.towns });
+    $("#lkGo").disabled = true;
+    $("#lkOut").innerHTML = loading("Asking Google for the monthly searches of every combination… (about 10–30 seconds)");
+    try { draw(await api("/api/localkw", { method: "POST", body })); } catch (e) { $("#lkOut").innerHTML = errorBox(e); }
+    $("#lkGo").disabled = false;
+  };
+
+  const bizFor = (town) => { const c = (town || "").split(",")[0].trim().toLowerCase(); return bizs.items.find((b) => (b.city || "").toLowerCase() === c) || null; };
+  function draw(r) {
+    const total = r.items.reduce((a, x) => a + (x.volume || 0), 0);
+    let filter = "all";
+    const out = $("#lkOut");
+    out.innerHTML = `${r.notes.length ? `<div class="card vol-note" style="margin-bottom:16px;font-size:12px">${r.notes.map(esc).join("<br>")}</div>` : ""}
+      <div class="kpis">${kpi("Keywords with searches", num(r.items.length), `of ${num(r.checked.keywords)} checked`)}${kpi("Monthly searches", num(total), "all of them together")}
+        ${kpi("Biggest service", esc(r.services[0]?.service || "—"), r.services[0] ? num(r.services[0].volume) + " searches/month" : "")}</div>
+      <div class="card section"><h2>Demand by service</h2><p class="muted" style="margin-top:0;font-size:12px">Monthly Google searches across your towns. Put your effort where the volume is.</p>
+        ${r.services.map((s) => `<div style="display:flex;gap:10px;align-items:center;margin:6px 0"><span style="width:170px">${esc(s.service)}</span>
+          <div style="flex:1;background:var(--line,#eee);border-radius:4px;height:12px"><div style="width:${Math.max(2, Math.round(100 * s.volume / (r.services[0].volume || 1)))}%;background:var(--accent,#f97316);height:12px;border-radius:4px"></div></div>
+          <b style="width:70px;text-align:right">${num(s.volume)}</b></div>`).join("")}</div>
+      <div class="card section"><div class="card-head"><h2>All keywords</h2>
+        <div class="tabs" style="margin:0;border:0">${[["all", "All"], ["near me", "Near me"], ["town name", "With town name"], ["general", "General"]].map(([k, l]) => `<a href="#" class="tab ${k === filter ? "active" : ""}" data-f="${k}">${l}</a>`).join("")}</div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 12px">
+          <select id="lkP" style="width:auto">${projects.items.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
+          <button class="btn secondary small" id="lkTrack">Track selected in this project</button>
+          <button class="btn secondary small" id="lkCsv">Download CSV</button>
+          <span class="muted" style="font-size:12px">Tip: “Maps scan” checks where you rank on Google Maps for that search around the nearest office.</span></div>
+        <div id="lkTbl"></div></div>`;
+    const tbl = () => {
+      const rows = r.items.filter((x) => filter === "all" || x.type === filter);
+      $("#lkTbl").innerHTML = `<table><thead><tr><th><input type="checkbox" id="lkAll" style="width:auto"></th><th>Keyword</th><th>Town</th><th>Type</th><th style="text-align:right">Searches/mo</th><th style="text-align:right">CPC</th><th>Competition</th><th></th></tr></thead><tbody>
+        ${rows.map((x, i) => `<tr><td><input type="checkbox" class="lkC" data-k="${esc(x.keyword)}" style="width:auto"></td><td><b>${esc(x.keyword)}</b></td><td>${esc(x.town)}</td>
+          <td><span class="chip ${x.type === "near me" ? "transactional" : x.type === "town name" ? "informational" : ""}">${esc(x.type)}</span></td>
+          <td style="text-align:right"><b>${num(x.volume)}</b></td><td style="text-align:right">${x.cpc != null ? "$" + x.cpc.toFixed(2) : "—"}</td><td>${esc(x.competition || "—")}</td>
+          <td>${bizFor(x.town) || bizs.items[0] ? `<button class="btn secondary small" data-scan="${i}">Maps scan</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
+      $("#lkAll").onchange = (e) => $("#lkTbl").querySelectorAll(".lkC").forEach((c) => (c.checked = e.target.checked));
+      $("#lkTbl").querySelectorAll("[data-scan]").forEach((bt) => (bt.onclick = async () => {
+        const x = rows[Number(bt.dataset.scan)], b = bizFor(x.town) || bizs.items[0];
+        const kw = x.type === "town name" ? x.service : x.keyword.replace(/ near me$/, "");
+        if (!confirm(`Run a Google Maps scan for “${kw}” around ${b.city || b.title}? (5×5 grid, 3 km — about 5 cents)`)) return;
+        try { const s = await api(`/api/local/businesses/${b.id}/scans`, { method: "POST", body: { keyword: kw, grid: 5, radius_km: 3 } }); location.hash = `#/local?id=${b.id}&tab=map&scan=${s.id}`; }
+        catch (e) { toast(e.message, true); }
+      }));
+    };
+    out.querySelectorAll("[data-f]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); filter = a.dataset.f; out.querySelectorAll("[data-f]").forEach((t) => t.classList.toggle("active", t === a)); tbl(); }));
+    $("#lkTrack").onclick = async () => {
+      const kws = [...new Set([...$("#lkTbl").querySelectorAll(".lkC:checked")].map((c) => c.dataset.k))];
+      if (!kws.length) return toast("Tick the keywords to track first.", true);
+      try { const x = await api(`/api/projects/${$("#lkP").value}/keywords`, { method: "POST", body: { keywords: kws } }); toast(`Added ${x.added} keyword${x.added === 1 ? "" : "s"} to rank tracking (already-tracked ones are skipped).`); }
+      catch (e) { toast(e.message, true); }
+    };
+    $("#lkCsv").onclick = () => {
+      const csv = [["keyword", "town", "type", "searches_per_month", "cpc", "competition"], ...r.items.map((x) => [x.keyword, x.town, x.type, x.volume, x.cpc ?? "", x.competition ?? ""])]
+        .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "local-keywords.csv"; a.click();
+    };
+    tbl();
+  }
+};

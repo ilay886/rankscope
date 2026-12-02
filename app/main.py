@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, cms, localaudit, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aivis, audit, autopilot, auth, citations, cms, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -1431,6 +1431,29 @@ class ScanIn(BaseModel):
     keyword: str
     grid: int = 5
     radius_km: float = 2.0
+
+
+class LocalKwIn(BaseModel):
+    services: list[str]
+    towns: list[str]
+    near_me: bool = True
+
+
+@app.get("/api/localkw/defaults")
+def localkw_defaults(user=User):
+    return {"services": localkw.DEFAULT_SERVICES, "towns": localkw.default_towns(user), "ready": dfs.ready()}
+
+
+@app.post("/api/localkw")
+def localkw_find(body: LocalKwIn, user=User):
+    if not dfs.ready():
+        raise HTTPException(400, "Connect DataForSEO in Settings first — that's where the Google search volumes come from.")
+    try:
+        return localkw.find(body.services, body.towns, body.near_me)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except dfs.DFSError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @app.post("/api/local/businesses/{bid}/scans")
