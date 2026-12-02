@@ -122,6 +122,14 @@ def find(services: list[str], towns: list[str], near_me: bool = True) -> dict:
                 rows[f"{kw}|{where['label']}"] = {"keyword": kw, "service": kw.replace(" near me", ""), "town": where["label"],
                                                    "type": "near me" if kw.endswith(" near me") else "general",
                                                    "searched_from": where["label"], **v}
+    # Google Ads groups close variants: "roofer doylestown" and "roofer doylestown pa" come back with the same number.
+    # Keep one of each pair so totals aren't counted twice.
+    for key, r in list(rows.items()):
+        if r["type"] == "town name":
+            t = parse_town(r["town"])
+            short = r["keyword"][: -len(" " + t["abbr"].lower())] if t and r["keyword"].endswith(" " + t["abbr"].lower()) else None
+            if short and short in rows and rows[short]["volume"] == r["volume"]:
+                rows.pop(key)
     items = sorted(rows.values(), key=lambda r: -(r["volume"] or 0))
     # Best single keyword per service (for Maps grid suggestions): the highest-volume "near me"/general term
     totals: dict[str, int] = {}
