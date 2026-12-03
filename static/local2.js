@@ -386,3 +386,34 @@ views.jobphotos = async () => {
   view.querySelectorAll("[data-up]").forEach((b) => b.onclick = async () => { await api(`/api/jobphotos/${b.dataset.up}/uploaded?uploaded=${b.dataset.v}`, { method: "POST" }); views.jobphotos(); });
   view.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => { if (!confirm("Delete this photo from RankScope?")) return; await api(`/api/jobphotos/${b.dataset.del}`, { method: "DELETE" }); views.jobphotos(); });
 };
+
+// ---------- Website Leads: quote-form leads + the automatic reply 2 minutes later ----------
+views.leads = async () => {
+  view.innerHTML = loading("Loading…");
+  let d; try { d = await api("/api/leads"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  const s = d.settings;
+  const ST = { queued: '<span class="chip warning">Reply in 2 min</span>', replied: '<span class="chip transactional">Auto-replied</span>',
+    failed: '<span class="chip error">Reply failed</span>', "no-reply": '<span class="chip">No email given</span>', paused: '<span class="chip">Auto-reply off</span>' };
+  view.innerHTML = `<div class="page-head"><h1>Website Leads</h1><p class="muted">Every quote request from ecogreenextrior.com. Two minutes after someone sends the form, they get a short personal email from you asking for their full name and full address.</p></div>
+    ${d.email_ready ? "" : `<div class="error-box" style="margin-bottom:14px">Email isn't connected yet, so auto-replies can't go out. Connect your sending account in <a href="#/settings">Settings → Email</a> (Brevo SMTP recommended).</div>`}
+    <div class="grid g2" style="grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)">
+    <div class="card"><h2>Auto-reply</h2>
+      <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="lrOn" ${s.enabled ? "checked" : ""}> Send the reply 2 minutes after a form is sent</label>
+      <label class="muted" style="font-size:12px">From name</label><input id="lrName" value="${esc(s.from_name)}" style="width:100%;margin-bottom:8px">
+      <label class="muted" style="font-size:12px">From email (must be verified in your email tool)</label><input id="lrFrom" value="${esc(s.from_email)}" style="width:100%;margin-bottom:8px">
+      <label class="muted" style="font-size:12px">Subject</label><input id="lrSub" value="${esc(s.subject)}" style="width:100%;margin-bottom:8px">
+      <label class="muted" style="font-size:12px">Message: {first} = first name, {service} = service they picked, {phone} = their phone</label>
+      <textarea id="lrBody" rows="14" style="width:100%">${esc(s.body)}</textarea>
+      <button class="btn" id="lrSave" style="margin-top:8px">Save</button></div>
+    <div class="card"><h2>Leads</h2><div id="ldT"></div></div></div>`;
+  $("#lrSave").onclick = async () => {
+    await api("/api/leads/settings", { method: "POST", body: { enabled: $("#lrOn").checked, from_name: $("#lrName").value, from_email: $("#lrFrom").value, subject: $("#lrSub").value, body: $("#lrBody").value } });
+    toast("Saved");
+  };
+  makeTable($("#ldT"), { csv: "website-leads", pageSize: 50, rows: d.items, empty: "No leads yet. They'll show up here as soon as someone sends the form on the website.", columns: [
+    { key: "created", label: "When", value: (x) => -x.created, render: (x) => ago(x.created) },
+    { key: "name", label: "Lead", render: (x) => `<b>${esc(x.name || "—")}</b><div class="muted" style="font-size:11px">${esc(x.phone || "")} ${x.email ? "· " + esc(x.email) : ""}</div>` },
+    { key: "service", label: "Service", render: (x) => `${esc(x.service || "")}<div class="muted" style="font-size:11px">ZIP ${esc(x.zip || "—")}</div>` },
+    { key: "status", label: "Auto-reply", render: (x) => (ST[x.status] || esc(x.status)) + (x.error ? `<div class="muted" style="font-size:11px">${esc(x.error)}</div>` : "") },
+  ] });
+};

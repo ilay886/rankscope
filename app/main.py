@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, cms, jobphotos, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aivis, audit, autopilot, auth, citations, cms, jobphotos, leads, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -49,7 +49,9 @@ async def lifespan(_app: FastAPI):
     audit.mark_interrupted()
     jobs.set_loop(asyncio.get_running_loop())
     task = asyncio.create_task(jobs.loop()) if config.JOBS_ENABLED else None
+    leads_task = asyncio.create_task(leads.loop())
     yield
+    leads_task.cancel()
     if task:
         task.cancel()
 
@@ -1465,6 +1467,50 @@ class JobLocIn(BaseModel):
 class JobPhotosIn(JobLocIn):
     service: str = Field(default="", max_length=80)
     images: list[str]
+
+
+@app.post("/api/public/lead")
+async def public_lead(request: Request):
+    """The website's quote form posts here too (no login). Saves the lead; the auto-reply goes out 2 minutes later."""
+    from urllib.parse import parse_qs
+    raw = (await request.body())[:20000].decode("utf-8", "ignore")
+    ct = request.headers.get("content-type", "")
+    if "json" in ct:
+        try:
+            data = json.loads(raw or "{}")
+        except ValueError:
+            data = {}
+    else:
+        data = {k: v[0] for k, v in parse_qs(raw).items()}
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
+    leads.add(data if isinstance(data, dict) else {}, ip)
+    return {"ok": True}
+
+
+class LeadSettingsIn(BaseModel):
+    enabled: bool | None = None
+    from_email: str | None = None
+    from_name: str | None = None
+    subject: str | None = None
+    body: str | None = None
+
+
+@app.get("/api/leads")
+def leads_list(user=User):
+    _admin(user)
+    return {"items": leads.listing(), "settings": leads.settings(), "email_ready": notify.email_enabled()}
+
+
+@app.post("/api/leads/settings")
+def leads_settings(body: LeadSettingsIn, user=User):
+    _admin(user)
+    for k in ("from_email", "from_name", "subject", "body"):
+        v = getattr(body, k)
+        if v is not None:
+            google.set_setting(f"lead_{k}", v.strip()[:5000])
+    if body.enabled is not None:
+        google.set_setting("lead_reply_enabled", "1" if body.enabled else "0")
+    return leads.settings()
 
 
 @app.post("/api/jobphotos/locate")
