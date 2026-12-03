@@ -29,6 +29,7 @@ async function citationsTab(b, el, p) {
         <li><b>Not listed</b>: add a free listing with the details on the left (button opens the right page).</li>
         <li><b>Check by hand</b>: the site hides details from robots. Open it, check, then mark it.</li>
         <li>Re-checked automatically every month${STATUS.dfs ? " (about 10¢ in DataForSEO per check)" : " when DataForSEO is connected"}; you get an alert when something changes.</li></ul></div></div>
+    <div id="cbBox"></div>
     <div class="card section"><div class="card-head"><h2>Directories</h2><span class="muted" style="font-size:12px">Checked ${ago(r.fetched)} via ${esc(r.source || "search")} · <a href="#/local?id=${b.id}&tab=listings&refresh=1">re-check now</a></span></div>
       <div class="tabs" style="margin:0 0 10px;border:0">${[["all", "All"], ["fix", "Needs attention"], ["missing", "Not listed"], ["correct", "Correct"]].map(([k, l]) => `<a class="tab ${k === f ? "active" : ""}" href="#/local?id=${b.id}&tab=listings&f=${k}">${l}</a>`).join("")}</div>
       ${r.changes?.length ? `<div class="ok-box" style="margin-bottom:10px">Changes since last check: ${r.changes.map(esc).join(" · ")}</div>` : ""}
@@ -50,7 +51,74 @@ async function citationsTab(b, el, p) {
     await api(`/api/local/businesses/${b.id}/citations/mark`, { method: "POST", body: { directory: x.dataset.mk, status: x.dataset.st } });
     toast(x.dataset.st === "submitted" ? "Marked as submitted. RankScope checks it again next month." : "Marked as correct."); bizView(b.id, "listings", { f });
   }));
+  citeBuilder(b, $("#cbBox"));
   if (typeof syncCenter === "function") { const k = document.createElement("div"); $("#kitBox").appendChild(k); kitOnly(b, k); }
+}
+// ---------- Citation builder: every detail a directory form asks for + a "Fill listing" bookmark ----------
+// The bookmark runs on the directory's own page and only types into empty fields; the person checks and submits.
+const FILL_JS = `(function(D){var n=0,d=document;
+function hint(e){var t=[e.name,e.id,e.placeholder,e.getAttribute('aria-label'),e.getAttribute('autocomplete'),e.title].join(' ');
+try{for(var i=0;i<(e.labels||[]).length;i++)t+=' '+e.labels[i].textContent}catch(x){}
+var lb=e.getAttribute('aria-labelledby');if(lb)lb.split(' ').forEach(function(i){var x=d.getElementById(i);if(x)t+=' '+x.textContent});
+if(!(e.labels&&e.labels.length)){var p=e.parentElement;for(var k=0;p&&k<3;k++,p=p.parentElement){var c=p.textContent.trim();if(c&&c.length<60){t+=' '+c;break}}}
+return t.toLowerCase()}
+function mark(e){e.style.outline='2px solid #16a34a';e.style.outlineOffset='1px';n++}
+function setv(e,v){if(!v)return;if(e.maxLength>0&&v.length>e.maxLength)v=v.slice(0,e.maxLength);
+var pr=e.tagName=='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(pr,'value').set.call(e,v);
+['input','change','blur'].forEach(function(t){e.dispatchEvent(new Event(t,{bubbles:true}))});mark(e)}
+function pick(e,vs){for(var i=0;i<e.options.length;i++){var o=e.options[i];for(var j=0;j<vs.length;j++){var v=(vs[j]||'').toLowerCase();
+if(v&&(o.text.trim().toLowerCase()==v||o.value.trim().toLowerCase()==v)){e.selectedIndex=i;e.dispatchEvent(new Event('change',{bubbles:true}));mark(e);return}}}}
+d.querySelectorAll('input,textarea,select').forEach(function(e){
+if(e.disabled||e.readOnly||e.offsetParent===null)return;var ty=(e.type||'').toLowerCase();
+if(/^(password|hidden|file|checkbox|radio|submit|button|image|reset|date|range|color|search)$/.test(ty))return;
+var h=hint(e),nm=((e.name||'')+' '+(e.id||'')).toLowerCase();if(/search|captcha|coupon|promo/.test(nm))return;
+if(e.tagName=='SELECT'){if(/country/.test(h))pick(e,['United States','United States of America','USA','US']);else if(/state|province|region/.test(h))pick(e,[D.state,D.state_full]);return}
+if(e.value)return;
+if(ty=='email'||/e-?mail/.test(h))return setv(e,D.email);
+if(ty=='tel'||/phone|telephone|mobile|\\btel\\b/.test(h))return setv(e,e.maxLength>0&&e.maxLength<14?D.phone_digits:D.phone);
+if(ty=='url'||/website|web site|\\burl\\b|homepage|domain/.test(h))return setv(e,D.website);
+if(/zip|postal|postcode/.test(h))return setv(e,D.zip);
+if(/\\bcity\\b|\\btown\\b|locality/.test(h))return setv(e,D.city);
+if(/\\bstate\\b|province|region/.test(h))return setv(e,D.state);
+if(/country/.test(h))return setv(e,'United States');
+if(/address.?2|line.?2|suite|\\bapt\\b|\\bunit\\b/.test(h))return D.street2&&setv(e,D.street2);
+if(/street|address|\\baddr|line.?1/.test(h))return D.service_area_only?0:setv(e,D.street);
+if(/first|last|full.?name|contact|your.?name|owner|user.?name|login/.test(h))return;
+if(/desc|about|summary|overview|\\bbio\\b/.test(h))return setv(e,e.maxLength>0&&e.maxLength<400&&D.description_short?D.description_short:D.description);
+if(/business|company|organi[sz]ation|\\bbiz\\b|listing|store|\\bfirm\\b/.test(h)&&/name|title/.test(h))return setv(e,D.name)});
+var t=d.createElement('div');t.textContent=n?('RankScope filled '+n+' fields with '+D.name+' ('+D.city+'). Check them, add anything missing, then submit it yourself.'):'RankScope found no empty fields it could fill on this page.';
+t.style.cssText='position:fixed;z-index:2147483647;top:16px;right:16px;max-width:360px;background:#0f172a;color:#fff;padding:12px 16px;border-radius:10px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3)';
+d.body.appendChild(t);setTimeout(function(){t.remove()},8000)})`;
+function fillBookmark(p) {
+  const D = {};
+  ["name", "street", "street2", "city", "state", "state_full", "zip", "phone", "phone_digits", "website", "email", "description", "description_short", "service_area_only"].forEach((k) => (D[k] = p[k]));
+  return "javascript:" + encodeURIComponent(FILL_JS.replace(/\n/g, "") + "(" + JSON.stringify(D) + ")");
+}
+async function citeBuilder(b, box, refresh) {
+  if (!box) return;
+  box.className = "card section";
+  box.innerHTML = `<h2>🧱 Citation builder</h2>${loading("Getting this office's details from Google…")}`;
+  let p;
+  try { p = await api(`/api/local/businesses/${b.id}/citation-pack${refresh ? "?refresh=1" : ""}`); } catch (e) { box.innerHTML = `<h2>🧱 Citation builder</h2>${errorBox(e)}`; return; }
+  const fields = [["Business name", p.name], ["Street address", p.service_area_only ? "" : [p.street, p.street2].filter(Boolean).join(", ")], ["City", p.city], ["State", p.state], ["ZIP", p.zip],
+    ["Phone", p.phone], ["Website", p.website], ["Email", p.email], ["Main category", p.category], ["More categories", (p.categories || []).join(", ")],
+    ["Hours", p.hours_text], ["Short description", p.description_short], ["Description", p.description], ["Services", (p.services || []).join(", ")],
+    ["Service area", (p.service_area || []).join(", ")]].filter(([, v]) => v);
+  box.innerHTML = `<div class="card-head"><div><h2>🧱 Citation builder</h2><p class="muted" style="margin:2px 0 0;font-size:13px">Add a listing in about 2 minutes. Details come from ${esc(p.source)}, so every listing matches Google exactly.</p></div>
+      <a href="#" id="cbRef" style="font-size:12px">Reload from Google</a></div>
+    <div class="grid g2" style="grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start">
+      <div><ol style="margin:0 0 12px;padding-left:20px;font-size:13px;line-height:1.75">
+        <li>Drag this button to your browser's bookmarks bar (once): <a class="btn small" id="cbBm" draggable="true" style="cursor:grab">⚡ Fill: ${esc(p.name.split(" ")[0])} – ${esc(p.city)}</a></li>
+        <li>Below, click <b>Add listing ↗</b> on a directory that says <b>Not listed</b>.</li>
+        <li>Create the account or sign in there, then on the business form click the <b>⚡ Fill</b> bookmark. It types the details into the empty fields and outlines them in green.</li>
+        <li>Pick the category, check everything, submit, then click <b>I submitted it</b> here. RankScope re-checks it next month.</li></ol>
+        <p class="muted" style="font-size:12px;margin:0">The bookmark never submits a form or touches passwords. One bookmark per office: open another office here to get its own.${p.service_area_only ? " This office is a service area, so the street address is left empty: most directories have a “hide my address” option for that." : ""}</p></div>
+      <div class="kit">${fields.map(([l, v]) => `<div class="kit-item"><b>${esc(l)}</b><p dir="auto">${esc(v)}</p><button class="link-btn" data-c="${esc(v)}">Copy</button></div>`).join("")}</div></div>`;
+  const bm = $("#cbBm");
+  bm.href = fillBookmark(p);
+  bm.onclick = (e) => { e.preventDefault(); toast("Drag this button to your bookmarks bar, then click it on a directory's signup form."); };
+  box.querySelectorAll("[data-c]").forEach((x) => (x.onclick = () => copyText(x.dataset.c)));
+  $("#cbRef").onclick = (e) => { e.preventDefault(); citeBuilder(b, box, true); };
 }
 // the AI listing kit (descriptions/categories to paste into directories) from the old sync center
 async function kitOnly(b, box) {

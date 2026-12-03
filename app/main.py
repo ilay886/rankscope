@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, cms, gbpposts, jobphotos, leads, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -1688,6 +1688,12 @@ async def citations_get(bid: int, refresh: bool = False, user=User):
         return snap
     r = await _run(citations.scan, b)
     return {**r, "fetched": time.time()}
+
+
+@app.get("/api/local/businesses/{bid}/citation-pack")
+async def citation_pack(bid: int, refresh: bool = False, user=User):
+    b = _biz(bid, user)
+    return await _run(citebuild.pack, b, user, refresh)
 
 
 class CitationMarkIn(BaseModel):
