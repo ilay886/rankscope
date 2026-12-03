@@ -228,7 +228,8 @@ def _scan_local(p, user, log):
                     _add(pid, "review_reply", r["id"], "reply", "", o["reply"], f"{r['rating']}★ review from {r['author']}: “{(r['text'] or '')[:140]}”",
                          (r["rating"] or 0) >= 4, {"link": link, "business": b["title"], "rating": r["rating"]})
         last = db.query_one("SELECT created FROM site_changes WHERE project_id=? AND kind='gbp_post' ORDER BY created DESC LIMIT 1", (pid,))
-        if not last or time.time() - last["created"] > 7 * 86400:
+        auto = (db.query_one("SELECT value FROM app_settings WHERE key='gbp_autopost_enabled'") or {}).get("value") == "1"
+        if not auto and (not last or time.time() - last["created"] > 7 * 86400):
             post = ai.ask(f"Write a Google Business Profile post for “{b['title']}” ({d.get('category') or ''}, {d.get('address') or ''}). "
                           "Something useful or seasonal for customers this week, 60-120 words, friendly, ends with a call to action. No hashtags, no emojis overload, "
                           "no made-up prices or offers. Write in the language of the business's customers (Hebrew if the business is in Israel). Return only the post text.", "", 0.8)

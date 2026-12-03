@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, cms, jobphotos, leads, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aivis, audit, autopilot, auth, citations, cms, gbpposts, jobphotos, leads, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -50,8 +50,10 @@ async def lifespan(_app: FastAPI):
     jobs.set_loop(asyncio.get_running_loop())
     task = asyncio.create_task(jobs.loop()) if config.JOBS_ENABLED else None
     leads_task = asyncio.create_task(leads.loop())
+    posts_task = asyncio.create_task(gbpposts.loop())
     yield
     leads_task.cancel()
+    posts_task.cancel()
     if task:
         task.cancel()
 
@@ -1469,6 +1471,49 @@ class JobPhotosIn(JobLocIn):
     images: list[str]
 
 
+class PostSettingsIn(BaseModel):
+    enabled: bool | None = None
+    days: list[int] | None = None
+    hour: int | None = None
+
+
+@app.get("/api/gbpposts")
+def gbpposts_get(user=User):
+    return gbpposts.listing(user["id"])
+
+
+@app.post("/api/gbpposts/settings")
+def gbpposts_settings(body: PostSettingsIn, user=User):
+    _admin(user)
+    return gbpposts.save_settings(user, body.enabled, body.days, body.hour)
+
+
+@app.post("/api/gbpposts/preview/{bid}")
+async def gbpposts_preview(bid: int, user=User):
+    """Write a sample post for one office without publishing it."""
+    if not ai.ready():
+        raise HTTPException(400, "Turn on the AI in Settings first.")
+    o = next((x for x in gbpposts.offices(user["id"]) if x["id"] == bid), None)
+    if not o:
+        raise HTTPException(404, "That office isn't linked to a Google profile.")
+    import datetime as _dt
+    topic = gbpposts._topic(bid, _dt.date.today().month)
+    return {"office": o["office"], "topic": topic, "text": await _run(gbpposts.write, o, topic)}
+
+
+@app.get("/p/jobphoto/{pid}/{sig}.jpg")
+def public_job_photo(pid: int, sig: str):
+    """Signed public link so Google can fetch a job photo for a post. Only photos RankScope chose for a post are signed."""
+    import hmac as _h
+    if not _h.compare_digest(sig, gbpposts.photo_sig(pid)):
+        raise HTTPException(404, "Not found")
+    r = db.query_one("SELECT filename FROM job_photos WHERE id=?", (pid,))
+    p = jobphotos.PHOTO_DIR / r["filename"] if r else None
+    if not p or not p.exists():
+        raise HTTPException(404, "Not found")
+    return FileResponse(p, media_type="image/jpeg")
+
+
 @app.post("/api/public/lead")
 async def public_lead(request: Request):
     """The website's quote form posts here too (no login). Saves the lead; the auto-reply goes out 2 minutes later."""
@@ -1923,6 +1968,7 @@ class GbpLinkIn(BaseModel):
     location: str | None = None
     title: str = ""
     description: str = ""
+    place_id: str | None = None
 
 
 def _set_biz(bid: int, b: dict) -> None:

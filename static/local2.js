@@ -417,3 +417,44 @@ views.leads = async () => {
     { key: "status", label: "Auto-reply", render: (x) => (ST[x.status] || esc(x.status)) + (x.error ? `<div class="muted" style="font-size:11px">${esc(x.error)}</div>` : "") },
   ] });
 };
+
+// ---------- Google Posts autopilot ----------
+views.gbpposts = async () => {
+  view.innerHTML = loading("Loading…");
+  let d; try { d = await api("/api/gbpposts"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  const s = d.settings, DN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const ST = { posted: '<span class="chip transactional">Posted</span>', failed: '<span class="chip error">Failed</span>', writing: '<span class="chip warning">Writing…</span>' };
+  view.innerHTML = `<div class="page-head"><h1>Google Posts</h1><p class="muted">RankScope writes a fresh, useful update for each office and posts it on that office's Google profile on your schedule, with a "Learn more" button to the office's page and a real job photo from the area when the crew has uploaded one.</p></div>
+    ${d.ai ? "" : `<div class="error-box" style="margin-bottom:14px">Turn on the AI in <a href="#/settings">Settings</a> so RankScope can write the posts.</div>`}
+    ${d.offices.length ? "" : `<div class="error-box" style="margin-bottom:14px">No office is linked to its Google profile yet. Link them under Local SEO → Business Profile.</div>`}
+    <div class="grid g2" style="grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)">
+    <div class="card"><h2>Schedule</h2>
+      <label style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="gpOn" ${s.enabled ? "checked" : ""}> <b>Post automatically</b></label>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${DN.map((n, i) => `<label class="chip" style="cursor:pointer"><input type="checkbox" class="gpDay" value="${i}" ${s.days.includes(i) ? "checked" : ""}> ${n}</label>`).join("")}</div>
+      <label class="muted" style="font-size:12px">Time (Eastern)</label>
+      <select id="gpHour" style="width:100%">${Array.from({ length: 15 }, (_, i) => i + 7).map((h) => `<option value="${h}" ${h === s.hour ? "selected" : ""}>${h > 12 ? h - 12 : h}:00 ${h >= 12 ? "PM" : "AM"}</option>`).join("")}</select>
+      <button class="btn" id="gpSave" style="margin-top:12px;width:100%">Save schedule</button>
+      <p class="muted" style="font-size:12px;margin-top:10px">${d.next ? `Next posts: <b>${esc(d.next)}</b>, one for each office (${d.offices.map((o) => esc(o.office)).join(", ")}).` : "Automatic posting is off."}</p>
+      <h2 style="margin-top:16px">Preview</h2><p class="muted" style="font-size:12px;margin-top:0">See what a post would look like. Nothing is published.</p>
+      <select id="gpOff" style="width:100%">${d.offices.map((o) => `<option value="${o.id}">${esc(o.office)}</option>`).join("")}</select>
+      <button class="btn secondary" id="gpPrev" style="margin-top:8px;width:100%">Write a sample post</button><div id="gpPv" style="margin-top:10px"></div>
+      <div class="muted" style="font-size:12px;margin-top:14px;line-height:1.6"><b>Rules every post follows:</b> real tips only, no prices or offers we don't have, no phone numbers or links in the text (Google rejects those; the button links to the office page), each office gets its own topic and wording.</div></div>
+    <div class="card"><h2>Posted</h2><div id="gpT"></div></div></div>`;
+  $("#gpSave").onclick = async () => {
+    const days = [...view.querySelectorAll(".gpDay:checked")].map((x) => +x.value);
+    await api("/api/gbpposts/settings", { method: "POST", body: { enabled: $("#gpOn").checked, days, hour: +$("#gpHour").value } });
+    toast("Schedule saved"); views.gbpposts();
+  };
+  $("#gpPrev").onclick = async () => {
+    $("#gpPv").innerHTML = loading("Writing…");
+    try { const r = await api(`/api/gbpposts/preview/${$("#gpOff").value}`, { method: "POST" });
+      $("#gpPv").innerHTML = `<div class="card" style="background:var(--bg,#f6f7f6)"><div class="muted" style="font-size:11px">${esc(r.office)} · ${esc(r.topic)}</div><p style="white-space:pre-wrap;margin:6px 0 0">${esc(r.text)}</p><div style="margin-top:8px"><span class="chip">Learn more →</span></div></div>`;
+    } catch (e) { $("#gpPv").innerHTML = errorBox(e); }
+  };
+  makeTable($("#gpT"), { csv: "google-posts", pageSize: 30, rows: d.items, empty: "No posts yet. The first ones go out at the next scheduled time.", columns: [
+    { key: "created", label: "When", value: (x) => -x.created, render: (x) => ago(x.created) },
+    { key: "office", label: "Office", render: (x) => `<b>${esc(x.office || "")}</b><div class="muted" style="font-size:11px">${esc(x.topic || "")}</div>` },
+    { key: "summary", label: "Post", render: (x) => `<div style="font-size:12px;max-width:420px">${esc((x.summary || "").slice(0, 220))}${(x.summary || "").length > 220 ? "…" : ""}</div>${x.photo_id ? '<div class="muted" style="font-size:11px">📷 with job photo</div>' : ""}` },
+    { key: "status", label: "Status", render: (x) => (ST[x.status] || esc(x.status)) + (x.error ? `<div class="muted" style="font-size:11px">${esc(x.error.slice(0, 160))}</div>` : "") },
+  ] });
+};
