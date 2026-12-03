@@ -292,3 +292,97 @@ views.localkw = async (p) => {
     tbl();
   }
 };
+
+// ---------- Job Photos: crew uploads real job photos; each goes to the Google profile of the office nearest the job ----------
+const JOB_SERVICES = ["Roof replacement", "Roof repair", "Flat roof", "Storm damage repair", "Siding", "Gutters", "Windows", "Doors", "Other exterior work"];
+function jobImg(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      const s = Math.min(1, 2048 / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s);
+      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      res(c.toDataURL("image/jpeg", 0.9));
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error(`Couldn't read ${file.name}`)); };
+    im.src = url;
+  });
+}
+views.jobphotos = async () => {
+  view.innerHTML = loading("Loading…");
+  let d; try { d = await api("/api/jobphotos"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  let where = null, files = [];
+  const byOffice = {};
+  d.items.forEach((x) => (byOffice[x.office] ||= []).push(x));
+  view.innerHTML = `<div class="page-head"><h1>Job Photos</h1><p class="muted">Snap real photos at the job. RankScope sends each job to the Google profile of the <b>closest office</b>, which is what helps you rank in that area.</p></div>
+    <div class="grid g2" style="grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)">
+    <div class="card"><h2>1. Where's the job?</h2>
+      <button class="btn" id="jpGps" style="width:100%">📍 Use my location (I'm at the job)</button>
+      <div class="muted" style="text-align:center;margin:8px 0;font-size:12px">or type the job address</div>
+      <div style="display:flex;gap:8px"><input id="jpAddr" placeholder="e.g. 12 Oak St, Jenkintown, PA" style="flex:1"><button class="btn secondary" id="jpFind">Find</button></div>
+      <div id="jpWhere" style="margin-top:10px"></div>
+      <h2 style="margin-top:18px">2. What was the job?</h2>
+      <select id="jpSvc" style="width:100%">${JOB_SERVICES.map((s) => `<option>${s}</option>`).join("")}</select>
+      <h2 style="margin-top:18px">3. Photos</h2>
+      <input type="file" id="jpFiles" accept="image/*" multiple style="width:100%">
+      <div id="jpPrev" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px;margin-top:8px"></div>
+      <button class="btn" id="jpGo" style="width:100%;margin-top:14px" disabled>Save photos for this office</button>
+      <div id="jpMsg" style="margin-top:10px"></div></div>
+    <div class="card"><h2>Photo rules (Google)</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7">
+      <li><b>Real photos only</b>, taken at the job. No AI, no stock, no edited-in logos.</li>
+      <li>Good ones: before & after, the crew working, the finished roof or siding, close-ups of the details.</li>
+      <li>Daylight, steady, horizontal when you can. Skip blurry shots.</li>
+      <li>Don't show house numbers, license plates or people who didn't agree to be in the photo.</li>
+      <li>A few photos every week beats a big batch once a month.</li></ul>
+      <h2 style="margin-top:16px">Your offices</h2><table>${d.offices.map((o) => `<tr><td><b>${esc(o.office)}</b><div class="muted" style="font-size:11px">${esc(o.address || "")}</div></td><td>${o.gbp_url ? `<a href="${o.gbp_url}" target="_blank" rel="noopener">Google photos ↗</a>` : '<span class="chip warning">No Google profile</span>'}</td></tr>`).join("")}</table></div></div>
+    <div class="card section"><div class="card-head"><h2>Saved job photos</h2><span class="muted" style="font-size:12px">Upload the "Ready" ones on each office's Google profile, then mark them uploaded.</span></div>
+      ${Object.keys(byOffice).length ? Object.entries(byOffice).map(([off, xs]) => {
+        const ready = xs.filter((x) => x.status !== "uploaded").length;
+        return `<div style="margin:14px 0 6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 style="margin:0">${esc(off)}</h3><span class="chip ${ready ? "warning" : "transactional"}">${ready} ready</span>${xs[0].gbp_url ? `<a class="btn secondary small" href="${xs[0].gbp_url}" target="_blank" rel="noopener">Open ${esc(off)} Google photos ↗</a>` : '<span class="chip warning">No Google profile yet</span>'}</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px">${xs.map((x) => `<div class="card" style="padding:8px;${x.status === "uploaded" ? "opacity:.6" : ""}">
+            <img src="/api/jobphotos/${x.id}/file" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px">
+            <div style="font-size:12px;margin-top:4px"><b>${esc(x.service || "Job")}</b> · ${esc(x.town || "")}</div>
+            <div class="muted" style="font-size:11px">${ago(x.created)} · ${x.dist_mi} mi from office</div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px"><a class="btn secondary small" href="/api/jobphotos/${x.id}/file?dl=1">Download</a>
+            <button class="btn secondary small" data-up="${x.id}" data-v="${x.status !== "uploaded"}">${x.status === "uploaded" ? "Undo" : "✓ Uploaded"}</button>
+            <button class="btn secondary small" data-del="${x.id}" title="Delete">✕</button></div></div>`).join("")}</div>`;
+      }).join("") : '<p class="muted">No photos yet. Add the first job above.</p>'}</div>`;
+  const showWhere = (r) => {
+    where = r;
+    $("#jpWhere").innerHTML = `<div class="ok-box">Job in <b>${esc(r.town || r.label || "this spot")}</b> → goes to the <b>${esc(r.office)}</b> office (${r.dist_mi} mi away).
+      ${r.has_profile ? "" : `<br><b>${esc(r.office)} has no Google profile yet</b>, so these photos will wait here. ${r.nearest_with_profile ? `The closest office with a profile is ${esc(r.nearest_with_profile)}.` : ""}`}</div>`;
+    $("#jpGo").disabled = !files.length;
+  };
+  const err = (e) => { $("#jpWhere").innerHTML = errorBox(e); };
+  $("#jpGps").onclick = () => {
+    if (!navigator.geolocation) return err(new Error("This phone doesn't share location. Type the address instead."));
+    $("#jpWhere").innerHTML = loading("Finding you…");
+    navigator.geolocation.getCurrentPosition(async (p) => {
+      try { const r = await api("/api/jobphotos/locate", { method: "POST", body: { lat: p.coords.latitude, lng: p.coords.longitude } }); r.lat = p.coords.latitude; r.lng = p.coords.longitude; showWhere(r); } catch (e) { err(e); }
+    }, () => err(new Error("Location is blocked. Allow location for this site, or type the address.")), { enableHighAccuracy: true, timeout: 20000 });
+  };
+  $("#jpFind").onclick = async () => {
+    const a = $("#jpAddr").value.trim(); if (!a) return;
+    $("#jpWhere").innerHTML = loading("Looking up the address…");
+    try { const r = await api("/api/jobphotos/locate", { method: "POST", body: { address: a } }); r.address = a; showWhere(r); } catch (e) { err(e); }
+  };
+  $("#jpAddr").onkeydown = (e) => { if (e.key === "Enter") $("#jpFind").click(); };
+  $("#jpFiles").onchange = () => {
+    files = [...$("#jpFiles").files].slice(0, 20);
+    $("#jpPrev").innerHTML = files.map((f) => `<img src="${URL.createObjectURL(f)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px">`).join("");
+    $("#jpGo").disabled = !files.length || !where;
+  };
+  $("#jpGo").onclick = async () => {
+    $("#jpGo").disabled = true; $("#jpMsg").innerHTML = loading(`Preparing ${files.length} photo${files.length > 1 ? "s" : ""}…`);
+    try {
+      const images = []; for (const f of files) images.push(await jobImg(f));
+      $("#jpMsg").innerHTML = loading("Saving…");
+      const body = { service: $("#jpSvc").value, images, ...(where.address ? { address: where.address } : { lat: where.lat, lng: where.lng }) };
+      const r = await api("/api/jobphotos", { method: "POST", body });
+      toast(`${r.saved} photo${r.saved > 1 ? "s" : ""} saved for ${r.office}`);
+      views.jobphotos();
+    } catch (e) { $("#jpMsg").innerHTML = errorBox(e); $("#jpGo").disabled = false; }
+  };
+  view.querySelectorAll("[data-up]").forEach((b) => b.onclick = async () => { await api(`/api/jobphotos/${b.dataset.up}/uploaded?uploaded=${b.dataset.v}`, { method: "POST" }); views.jobphotos(); });
+  view.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => { if (!confirm("Delete this photo from RankScope?")) return; await api(`/api/jobphotos/${b.dataset.del}`, { method: "DELETE" }); views.jobphotos(); });
+};

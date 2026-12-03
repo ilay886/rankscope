@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, cms, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aivis, audit, autopilot, auth, citations, cms, jobphotos, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -1454,6 +1454,63 @@ def localkw_find(body: LocalKwIn, user=User):
         raise HTTPException(400, str(e)) from e
     except dfs.DFSError as e:
         raise HTTPException(400, str(e)) from e
+
+
+class JobLocIn(BaseModel):
+    address: str | None = None
+    lat: float | None = None
+    lng: float | None = None
+
+
+class JobPhotosIn(JobLocIn):
+    service: str = Field(default="", max_length=80)
+    images: list[str]
+
+
+@app.post("/api/jobphotos/locate")
+def jobphotos_locate(body: JobLocIn, user=User):
+    try:
+        r = jobphotos.locate(user, body.address, body.lat, body.lng)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, "Couldn't look up that address right now. Try again in a minute.") from e
+    o = r["office"]
+    return {"town": r["town"], "label": r["label"], "office": o["office"], "dist_mi": round(o["dist_km"] * 0.621, 1),
+            "has_profile": bool(o["gbp_id"]), "nearest_with_profile": (r["nearest_with_profile"] or {}).get("office"), "all": r["all"]}
+
+
+@app.post("/api/jobphotos")
+def jobphotos_save(body: JobPhotosIn, user=User):
+    try:
+        return jobphotos.save(user, body.service, body.images, body.lat, body.lng, body.address)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/jobphotos")
+def jobphotos_list(user=User):
+    return jobphotos.listing(user)
+
+
+@app.get("/api/jobphotos/{pid}/file")
+def jobphotos_file(pid: int, dl: int = 0, user=User):
+    p = jobphotos.path_for(user, pid)
+    if not p:
+        raise HTTPException(404, "Photo not found")
+    return FileResponse(p, filename=p.name if dl else None, headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.post("/api/jobphotos/{pid}/uploaded")
+def jobphotos_mark(pid: int, uploaded: bool = True, user=User):
+    jobphotos.mark(user, pid, uploaded)
+    return {"ok": True}
+
+
+@app.delete("/api/jobphotos/{pid}")
+def jobphotos_delete(pid: int, user=User):
+    jobphotos.delete(user, pid)
+    return {"ok": True}
 
 
 @app.post("/api/local/businesses/{bid}/scans")
