@@ -46,7 +46,7 @@ def check(pid: int, user: dict) -> dict:
         prompts = db.query("SELECT * FROM ai_prompts WHERE project_id=? ORDER BY id LIMIT 15", (pid,))
     brand = _brand(p)
     comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
-    engines = ["google_ai", "chatbot"] if ai.config()["provider"] == "gemini" else ["chatbot"]
+    engines = ["google_ai", "chatbot"] if ai.config()["gemini_key"] else ["chatbot"]
     done, errors = 0, []
     for pr in prompts:
         answers = {}

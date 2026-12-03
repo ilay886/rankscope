@@ -2063,19 +2063,29 @@ class AISettingsIn(BaseModel):
     ollama_url: str | None = None
     ollama_model: str | None = None
     ollama_key: str | None = None
+    claude_key: str | None = None
+    claude_model: str | None = None
 
 
 @app.get("/api/ai/settings")
 def ai_settings(user=User):
     c = ai.config()
-    return {**c, "gemini_key": bool(c["gemini_key"]), "ollama_key": bool(c["ollama_key"]), "ready": ai.ready(), "is_admin": bool(user.get("is_admin"))}
+    return {**c, "gemini_key": bool(c["gemini_key"]), "ollama_key": bool(c["ollama_key"]), "claude_key": bool(c["claude_key"]),
+            "ready": ai.ready(), "is_admin": bool(user.get("is_admin"))}
 
 
 @app.post("/api/ai/settings")
 async def ai_save(body: AISettingsIn, user=User):
     _admin(user)
-    if body.provider in ("gemini", "ollama"):
+    if body.provider in ("gemini", "ollama", "claude"):
         ai._set("ai_provider", body.provider)
+    if body.claude_key is not None:
+        k = body.claude_key.strip()
+        if k:
+            await _run(ai.claude_models, k)  # validates the key
+        ai._set("claude_key", k)
+    if body.claude_model is not None and body.claude_model.strip():
+        ai._set("claude_model", body.claude_model.strip())
     if body.gemini_key is not None:
         k = body.gemini_key.strip()
         if k:
@@ -2104,6 +2114,8 @@ async def ai_models(user=User):
     c = ai.config()
     if c["provider"] == "ollama":
         return {"items": await _run(ai.ollama_models, c["ollama_url"], c["ollama_key"])}
+    if c["provider"] == "claude":
+        return {"items": await _run(ai.claude_models, c["claude_key"]) if c["claude_key"] else []}
     if not c["gemini_key"]:
         return {"items": []}
     return {"items": [m for m in await _run(ai.gemini_models, c["gemini_key"]) if "gemini" in m]}

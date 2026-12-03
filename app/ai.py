@@ -1,4 +1,4 @@
-"""AI engine: Google Gemini (free API key) or Ollama (free, runs on your own computer)."""
+"""AI engine: Claude (Anthropic API key), Google Gemini (free API key) or Ollama (free, runs on your own computer)."""
 import re
 import time
 
@@ -7,6 +7,8 @@ import httpx
 from . import db, secretbox
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
+ANTHROPIC = "https://api.anthropic.com/v1"
+CLAUDE_DEFAULT = "claude-sonnet-5-5"
 http = httpx.Client(timeout=180)
 
 SYSTEM = """You are RankScope's SEO assistant, an expert in technical SEO, content SEO, local SEO and Google Business Profile.
@@ -31,7 +33,8 @@ def _set(key: str, value: str) -> None:
 
 def config() -> dict:
     return {"provider": _s("ai_provider", "gemini"), "gemini_key": _s("gemini_key"), "gemini_model": _s("gemini_model"),
-            "ollama_url": _s("ollama_url", "http://localhost:11434"), "ollama_model": _s("ollama_model"), "ollama_key": _s("ollama_key")}
+            "ollama_url": _s("ollama_url", "http://localhost:11434"), "ollama_model": _s("ollama_model"), "ollama_key": _s("ollama_key"),
+            "claude_key": _s("claude_key"), "claude_model": _s("claude_model") or CLAUDE_DEFAULT}
 
 
 def _ollama_headers(key: str | None = None) -> dict:
@@ -42,6 +45,8 @@ def _ollama_headers(key: str | None = None) -> dict:
 
 def ready() -> bool:
     c = config()
+    if c["provider"] == "claude":
+        return bool(c["claude_key"])
     return bool(c["gemini_key"]) if c["provider"] == "gemini" else bool(c["ollama_model"])
 
 
@@ -145,6 +150,65 @@ def _gemini(messages: list[dict], system: str, temperature: float, search: bool 
     raise AIError(f"Google's Gemini models are busy right now. Try again in a minute. (Google said: {last[1][:200] or 'no answer'})")
 
 
+# ---- Claude (Anthropic) ---------------------------------------------------------------------
+
+def _claude_headers(key: str) -> dict:
+    return {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+
+
+def claude_models(key: str) -> list[str]:
+    """Lists the Claude models this key can use (also checks the key works)."""
+    try:
+        r = http.get(f"{ANTHROPIC}/models", params={"limit": 100}, headers=_claude_headers(key), timeout=30)
+    except httpx.HTTPError as e:
+        raise AIError(f"Couldn't reach Anthropic: {e}") from e
+    if r.status_code in (401, 403):
+        raise AIError("Anthropic rejected this key. Create a new one at console.anthropic.com → API keys and paste it again.")
+    if r.status_code >= 400:
+        raise AIError(f"Anthropic error {r.status_code}: {r.text[:200]}")
+    return [m["id"] for m in r.json().get("data", []) if m.get("id")]
+
+
+def _claude(messages: list[dict], system: str, temperature: float) -> str:
+    c = config()
+    if not c["claude_key"]:
+        raise AIError("Add your Claude API key in Settings → AI first.")
+    msgs = [{"role": "assistant" if m["role"] == "assistant" else "user", "content": m["content"]} for m in messages]
+    while msgs and msgs[0]["role"] == "assistant":  # Claude conversations must start with the user
+        msgs.pop(0)
+    body = {"model": c["claude_model"], "max_tokens": 8192, "system": system, "messages": msgs, "temperature": temperature}
+    r = None
+    for attempt in range(3):
+        try:
+            r = http.post(f"{ANTHROPIC}/messages", json=body, headers=_claude_headers(c["claude_key"]))
+        except httpx.HTTPError as e:
+            raise AIError(f"Couldn't reach Anthropic: {e}") from e
+        if r.status_code == 400 and "temperature" in r.text and "temperature" in body:
+            body.pop("temperature")  # some models don't take a temperature
+            continue
+        if r.status_code in (429, 500, 529) and attempt < 2:
+            time.sleep(4 * (attempt + 1))
+            continue
+        break
+    if r.status_code in (401, 403):
+        raise AIError("Anthropic rejected the Claude key. Create a new one at console.anthropic.com and paste it in Settings → AI.")
+    if r.status_code == 400 and "credit" in r.text.lower():
+        raise AIError("Your Anthropic account is out of credit. Add credit at console.anthropic.com → Billing.")
+    if r.status_code == 404:
+        raise AIError(f"Claude model '{c['claude_model']}' isn't available to this key. Pick another model in Settings → AI.")
+    if r.status_code >= 400:
+        try:
+            msg = r.json()["error"]["message"]
+        except Exception:  # noqa: BLE001
+            msg = r.text[:200]
+        raise AIError(f"Claude: {msg}")
+    d = r.json()
+    text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text").strip()
+    if not text:
+        raise AIError(f"Claude returned no answer ({d.get('stop_reason') or 'empty'}). Try rephrasing.")
+    return text
+
+
 # ---- Ollama -----------------------------------------------------------------------------
 
 def ollama_models(url: str, key: str | None = None) -> list[str]:
@@ -182,10 +246,21 @@ def _ollama(messages: list[dict], system: str, temperature: float) -> str:
 
 # ---- public ---------------------------------------------------------------------------------
 
+def _model(messages: list[dict], system: str, temperature: float) -> str:
+    c = config()
+    if c["provider"] == "claude":
+        try:
+            return _claude(messages, system, temperature)
+        except AIError:
+            if not c["gemini_key"]:
+                raise
+            return _gemini(messages, system, temperature)  # Claude down or out of credit: the free Gemini key keeps things running
+    return _ollama(messages, system, temperature) if c["provider"] == "ollama" else _gemini(messages, system, temperature)
+
+
 def chat(messages: list[dict], context: str = "", temperature: float = 0.6) -> str:
     system = SYSTEM + (f"\n\n# The user's site data\n{context}" if context else "")
-    c = config()
-    return _ollama(messages, system, temperature) if c["provider"] == "ollama" else _gemini(messages, system, temperature)
+    return _model(messages, system, temperature)
 
 
 def ask(prompt: str, context: str = "", temperature: float = 0.6) -> str:
@@ -194,8 +269,8 @@ def ask(prompt: str, context: str = "", temperature: float = 0.6) -> str:
 
 def ask_web(prompt: str) -> tuple[str, dict]:
     """Answer like Google's AI search does: Gemini with Google Search grounding. Returns (answer, {sources, queries})."""
-    if config()["provider"] != "gemini":
-        raise AIError("Checking AI search answers needs Google Gemini (Settings → AI).")
+    if not config()["gemini_key"]:
+        raise AIError("Checking Google's AI search answers needs a Gemini key (Settings → AI), even when Claude is your main AI.")
     meta: dict = {}
     text = _gemini([{"role": "user", "content": prompt}], "You are a helpful search assistant. Answer the user's question the way an AI search engine would, "
                    "recommending specific businesses, brands or websites where relevant.", 0.4, search=True, meta=meta)
@@ -204,10 +279,8 @@ def ask_web(prompt: str) -> tuple[str, dict]:
 
 def ask_plain(prompt: str) -> str:
     """Answer from the model's own knowledge, like ChatGPT without browsing."""
-    c = config()
     sysm = "You are a helpful assistant. Answer naturally, recommending specific businesses, brands or websites where relevant."
-    msgs = [{"role": "user", "content": prompt}]
-    return _ollama(msgs, sysm, 0.4) if c["provider"] == "ollama" else _gemini(msgs, sysm, 0.4)
+    return _model([{"role": "user", "content": prompt}], sysm, 0.4)
 
 
 def ask_json(prompt: str, context: str = "") -> object:

@@ -354,12 +354,17 @@ views.settings = async (p) => {
   card.className = "card setup section ai-settings";
   card.id = "aiSettings";
   card.innerHTML = `<div class="card-head" style="margin:0 0 6px"><h2 style="margin:0">✨ AI assistant ${s.ready ? '<span class="chip transactional">On</span>' : '<span class="chip">Off</span>'}</h2></div>
-    <p class="muted" style="margin-top:0;font-size:13px">Powers the AI Copilot, Action Plan fixes, the AI article writer, title &amp; meta writer and review replies. Both options are free.</p>
-    <div class="ai-prov">${[["gemini", "Google Gemini", "Free key, no credit card. Fast and smart. Google may use free-tier prompts to improve its products."], ["ollama", "Ollama", "On your PC (free, private, offline) or Ollama Cloud with an API key (big models, nothing to install)."]].map(([k, l, d]) => `<label class="prov ${s.provider === k ? "on" : ""}"><input type="radio" name="aip" value="${k}" ${s.provider === k ? "checked" : ""}><b>${l}</b><span class="muted">${d}</span></label>`).join("")}</div>
+    <p class="muted" style="margin-top:0;font-size:13px">Powers the AI Copilot, Google Posts, Action Plan fixes, the AI article writer, title &amp; meta writer and review replies. Gemini and Ollama are free; Claude is paid by use (usually a few dollars a month).</p>
+    <div class="ai-prov">${[["claude", "Claude (Anthropic)", "Best writing quality. Paid by use with an Anthropic API key (separate from a Claude.ai subscription). Keep a Gemini key too as a free backup."], ["gemini", "Google Gemini", "Free key, no credit card. Fast and smart. Google may use free-tier prompts to improve its products."], ["ollama", "Ollama", "On your PC (free, private, offline) or Ollama Cloud with an API key (big models, nothing to install)."]].map(([k, l, d]) => `<label class="prov ${s.provider === k ? "on" : ""}"><input type="radio" name="aip" value="${k}" ${s.provider === k ? "checked" : ""}><b>${l}</b><span class="muted">${d}</span></label>`).join("")}</div>
     <div id="aiG" class="${s.provider === "gemini" ? "" : "hidden"}"><ol style="padding-left:18px;font-size:13px;margin:10px 0"><li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and sign in with your Google account.</li><li>Click <b>Create API key</b> and copy it.</li><li>Paste it here and press <b>Save &amp; test</b>.</li></ol>
       <form id="aigf" class="form-grid"><label>Gemini API key<input type="password" id="aigk" placeholder="${s.gemini_key ? "•••••••• (saved)" : "AIza…"}" autocomplete="off"></label>
       <label>Model<select id="aigm"><option value="">${s.gemini_model ? esc(s.gemini_model) + " (current)" : "Automatic (best free model)"}</option></select></label>
       <div style="display:flex;gap:8px"><button class="btn">Save &amp; test</button></div></form></div>
+    <div id="aiC" class="${s.provider === "claude" ? "" : "hidden"}"><ol style="padding-left:18px;font-size:13px;margin:10px 0"><li>Open <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> and sign in (or sign up).</li><li>Under <b>Billing</b>, add some credit ($5 is plenty to start).</li><li>Under <b>API keys</b>, click <b>Create key</b>, name it “RankScope”, and copy it.</li><li>Paste it here and press <b>Save &amp; test</b>.</li></ol>
+      <form id="aicf" class="form-grid"><label>Claude API key<input type="password" id="aick" placeholder="${s.claude_key ? "•••••••• (saved)" : "sk-ant-…"}" autocomplete="off"></label>
+      <label>Model<select id="aicm"><option value="">${esc(s.claude_model || "claude-sonnet-5-5")} (current)</option></select></label>
+      <div style="display:flex;gap:8px"><button class="btn">Save &amp; test</button></div></form>
+      ${s.gemini_key ? "" : '<p class="muted" style="font-size:12px;margin:6px 0 0">Tip: also save a free Gemini key (switch to Google Gemini, save, then switch back). RankScope uses it if Claude is ever out of credit, and for the Google AI search checks.</p>'}</div>
     <div id="aiO" class="${s.provider === "ollama" ? "" : "hidden"}">
       <div class="tabs" style="margin:10px 0 6px;border:0"><a href="#" class="tab ${s.ollama_key || (s.ollama_url || "").includes("ollama.com") ? "active" : ""}" data-om="cloud">Ollama Cloud (API key)</a><a href="#" class="tab ${s.ollama_key || (s.ollama_url || "").includes("ollama.com") ? "" : "active"}" data-om="local">Ollama on this PC</a></div>
       <ol id="omCloud" style="padding-left:18px;font-size:13px;margin:6px 0 10px"><li>Sign in at <a href="https://ollama.com/settings/keys" target="_blank" rel="noopener">ollama.com/settings/keys</a> and click <b>Add API key</b>, then copy it.</li><li>Paste it below and press <b>Find models</b>.</li><li>Pick a model (e.g. <code>gpt-oss:120b</code> or <code>qwen3-coder:480b</code>), then <b>Save &amp; test</b>.</li></ol>
@@ -374,13 +379,22 @@ views.settings = async (p) => {
   if (!s.is_admin) card.querySelectorAll("input,select,button").forEach((x) => (x.disabled = true));
   card.querySelectorAll("[name=aip]").forEach((r) => (r.onchange = () => {
     card.querySelectorAll(".prov").forEach((x) => x.classList.toggle("on", x.contains(r) && r.checked));
-    $("#aiG").classList.toggle("hidden", r.value !== "gemini"); $("#aiO").classList.toggle("hidden", r.value !== "ollama");
+    $("#aiG").classList.toggle("hidden", r.value !== "gemini"); $("#aiO").classList.toggle("hidden", r.value !== "ollama"); $("#aiC").classList.toggle("hidden", r.value !== "claude");
   }));
+  if (s.provider === "claude" && s.claude_key) api("/api/ai/models").then((m) => { $("#aicm").insertAdjacentHTML("beforeend", m.items.filter((x) => x.startsWith("claude")).map((x) => `<option>${esc(x)}</option>`).join("")); }).catch(() => {});
   if (s.provider === "gemini" && s.gemini_key) api("/api/ai/models").then((m) => { $("#aigm").insertAdjacentHTML("beforeend", m.items.map((x) => `<option>${esc(x)}</option>`).join("")); }).catch(() => {});
   const test = async () => {
     $("#aiTest").innerHTML = aiThinking("Testing the AI…");
     try { const r = await api("/api/ai/test", { method: "POST" }); $("#aiTest").innerHTML = `<div class="ok-box">✓ AI is working: “${esc(r.reply)}”</div>`; STATUS.ai = true; const c = card.querySelector("h2 .chip"); if (c) { c.textContent = "On"; c.classList.add("transactional"); } }
     catch (e) { $("#aiTest").innerHTML = errorBox(e); }
+  };
+  $("#aicf").onsubmit = async (e) => {
+    e.preventDefault();
+    const body = { provider: "claude" };
+    if ($("#aick").value.trim()) body.claude_key = $("#aick").value.trim();
+    else if (!s.claude_key) return toast("Paste your Claude API key first.", true);
+    if ($("#aicm").value) body.claude_model = $("#aicm").value;
+    try { await api("/api/ai/settings", { method: "POST", body }); $("#aick").value = ""; await test(); } catch (err) { $("#aiTest").innerHTML = errorBox(err); }
   };
   $("#aigf").onsubmit = async (e) => {
     e.preventDefault();
