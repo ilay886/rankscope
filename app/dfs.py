@@ -392,17 +392,31 @@ def keyword_gap(you: str, competitor: str, location: int, language: str | None =
 
 # ---- Backlinks (DataForSEO Backlinks subscription) -----------------------------------------------
 
+def _dr(rank) -> int | None:
+    """DataForSEO domain rank (0-1000) shown on the familiar 0-100 "DR" scale. Similar in spirit to Ahrefs DR, not the same number."""
+    return None if rank is None else max(0, min(100, round(rank / 10)))
+
+
+def bulk_dr(domains: list[str]) -> dict[str, int | None]:
+    """DR for up to 1000 domains in one call (used for links found through Bing Webmaster Tools)."""
+    doms = [d for d in dict.fromkeys(x.lower() for x in domains if x)][:1000]
+    if not doms:
+        return {}
+    res = _call("POST", "/backlinks/bulk_ranks/live", [{"targets": doms}], "Domain ratings", 24 * 7)
+    return {(it.get("target") or "").lower(): _dr(it.get("rank")) for it in ((res[0].get("items") if res else None) or [])}
+
+
 def backlinks_summary(target: str) -> dict:
     res = _call("POST", "/backlinks/summary/live", [{"target": target, "include_subdomains": True}], "Backlinks", 24 * 3)
     s = res[0] if res else {}
-    return {"rank": s.get("rank"), "backlinks": s.get("backlinks") or 0, "referring_domains": s.get("referring_domains") or 0,
+    return {"rank": s.get("rank"), "dr": _dr(s.get("rank")), "backlinks": s.get("backlinks") or 0, "referring_domains": s.get("referring_domains") or 0,
             "referring_ips": s.get("referring_ips") or 0, "nofollow_domains": s.get("referring_domains_nofollow") or 0,
             "broken": s.get("broken_backlinks") or 0, "spam_score": s.get("backlinks_spam_score")}
 
 
 def referring_domains(target: str, limit_: int = 200) -> list[dict]:
     res = _call("POST", "/backlinks/referring_domains/live", [{"target": target, "limit": limit_, "order_by": ["rank,desc"]}], "Backlinks", 24 * 3)
-    return [{"domain": it.get("domain"), "rank": it.get("rank"), "backlinks": it.get("backlinks"), "first_seen": (it.get("first_seen") or "")[:10]}
+    return [{"domain": it.get("domain"), "rank": it.get("rank"), "dr": _dr(it.get("rank")), "backlinks": it.get("backlinks"), "first_seen": (it.get("first_seen") or "")[:10]}
             for it in ((res[0].get("items") if res else None) or [])]
 
 
@@ -410,7 +424,7 @@ def backlinks(target: str, limit_: int = 200) -> list[dict]:
     res = _call("POST", "/backlinks/backlinks/live", [{"target": target, "limit": limit_, "mode": "one_per_domain", "order_by": ["rank,desc"]}],
                 "Backlinks", 24 * 3)
     return [{"url_from": it.get("url_from"), "domain_from": it.get("domain_from"), "url_to": it.get("url_to"), "anchor": it.get("anchor"),
-             "dofollow": it.get("dofollow"), "rank": it.get("rank"), "first_seen": (it.get("first_seen") or "")[:10]}
+             "dofollow": it.get("dofollow"), "rank": it.get("rank"), "dr": _dr(it.get("domain_from_rank")), "first_seen": (it.get("first_seen") or "")[:10]}
             for it in ((res[0].get("items") if res else None) or [])]
 
 

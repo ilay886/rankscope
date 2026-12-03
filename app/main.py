@@ -743,7 +743,15 @@ def backlinks(domain: str, location: int = DEF_LOC, user=User):
             out["dfs"] = {"error": str(e)}
     if own and "links" in own:
         doms = Counter(l["domain_from"] for l in own["links"])
-        out["referring_domains"] = [{"domain": k, "links": v} for k, v in doms.most_common()]
+        drs = {}
+        if dfs.ready():
+            try:
+                drs = dfs.bulk_dr(list(doms))
+            except dfs.DFSError:
+                drs = {}
+        for l in own["links"]:
+            l["dr"] = drs.get((l["domain_from"] or "").lower())
+        out["referring_domains"] = [{"domain": k, "links": v, "dr": drs.get(k.lower())} for k, v in doms.most_common()]
         out["anchors"] = [{"anchor": k or "(empty)", "links": v} for k, v in Counter(l["anchor"] for l in own["links"]).most_common(50)]
     return out
 

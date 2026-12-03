@@ -1068,6 +1068,8 @@ views.serp = async (p) => {
   } catch (e) { $("#out").innerHTML = errorBox(e); }
 };
 
+const drChip = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="chip" title="Domain rating 0-100 (DataForSEO domain rank ÷ 10). Similar to Ahrefs DR, not the same number." style="font-weight:700;background:${v >= 60 ? "#dcfce7" : v >= 30 ? "#fef9c3" : "#f1f5f9"};color:${v >= 60 ? "#166534" : v >= 30 ? "#854d0e" : "#475569"}">${v}</span>`);
+const drCol = { key: "dr", label: "DR", num: true, value: (x) => (x.dr == null ? -1 : x.dr), render: (x) => drChip(x.dr), csv: (x) => (x.dr ?? "") };
 views.backlinks = async (p) => {
   view.innerHTML = `<h1>Backlinks</h1><p class="sub">Your sites: real backlinks from Bing Webmaster Tools. Any site: web pages that mention it — great link prospects.</p>${searchForm("Enter a domain", p.d)}<div id="out"></div>`;
   $("#sf").onsubmit = (e) => { e.preventDefault(); location.hash = `#/backlinks?d=${encodeURIComponent($("#q").value.trim())}`; };
@@ -1079,12 +1081,12 @@ views.backlinks = async (p) => {
   const total = own ? own.targets.reduce((a, t) => a + t.count, 0) : null;
   const dl = r.dfs && !r.dfs.error ? r.dfs : null;
   $("#out").innerHTML = `
-    ${dl ? `<div class="kpis">${kpi("Backlinks", fmt(dl.summary.backlinks), "Google-scale link index (DataForSEO)", true)}${kpi("Referring domains", fmt(dl.summary.referring_domains))}${kpi("Domain rank", dl.summary.rank ?? "—", "0–1000")}${kpi("Broken backlinks", fmt(dl.summary.broken))}${dl.summary.spam_score != null ? kpi("Spam score", dl.summary.spam_score) : ""}</div>
+    ${dl ? `<div class="kpis">${kpi("Backlinks", fmt(dl.summary.backlinks), "Google-scale link index (DataForSEO)", true)}${kpi("Referring domains", fmt(dl.summary.referring_domains))}${kpi("Domain Rating (DR)", dl.summary.dr ?? "—", "0–100, your site's authority")}${kpi("Broken backlinks", fmt(dl.summary.broken))}${dl.summary.spam_score != null ? kpi("Spam score", dl.summary.spam_score) : ""}</div>
       <div class="card" style="margin-bottom:16px"><div class="tabs"><button class="tab active" data-dl="links">Backlinks</button><button class="tab" data-dl="rd">Referring domains</button></div><div id="dlt"></div></div>`
       : r.dfs && r.dfs.error ? `<div class="card vol-note">${esc(r.dfs.error)}</div>` : ""}
     ${own ? `<div class="kpis">${kpi("Backlinks", num(total), "from Bing Webmaster Tools", true)}${kpi("Referring domains", num(r.referring_domains.length), "in the links listed")}${kpi("Linked pages", num(own.targets.length))}</div>
       <div class="grid g2" style="grid-template-columns:2fr 1fr"><div class="card"><div class="tabs"><button class="tab active" data-b="links">Backlinks</button><button class="tab" data-b="rd">Referring domains</button><button class="tab" data-b="pg">Your linked pages</button><button class="tab" data-b="an">Anchors</button></div><div id="bt"></div></div>
-      <div class="card"><h2>Top referring domains</h2>${r.referring_domains.slice(0, 10).map((d) => `<div class="bar-row" style="grid-template-columns:1fr 40px"><span>${esc(d.domain)}</span><span class="num">${d.links}</span></div>`).join("")}</div></div>`
+      <div class="card"><h2>Top referring domains</h2>${r.referring_domains.slice(0, 10).map((d) => `<div class="bar-row" style="grid-template-columns:1fr 40px"><span>${esc(d.domain)} ${d.dr != null ? drChip(d.dr) : ""}</span><span class="num">${d.links}</span></div>`).join("")}</div></div>`
     : r.own && r.own.error ? errorBox(r.own.error)
     : `<div class="card" style="margin-bottom:16px;font-size:13px">${r.bing_key ? `<b>${esc(r.domain)}</b> isn't verified in your Bing Webmaster Tools, so only mentions are shown. If it's your site, add it at <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener">bing.com/webmasters</a> (you can import it from Google Search Console in one click).`
         : `Is <b>${esc(r.domain)}</b> your site? Add your free Bing Webmaster Tools key in <a href="#/settings">Settings</a> to see its real backlinks.`}</div>`}
@@ -1094,18 +1096,18 @@ views.backlinks = async (p) => {
   else $("#mt").innerHTML = errorBox(r.mentions.error);
   if (dl) {
     const dd = {
-      links: { rows: dl.links, columns: [{ key: "url_from", label: "Linking page", render: (x) => urlCell(x.url_from), cls: "url" }, { key: "rank", label: "Page rank", num: true },
+      links: { rows: dl.links.slice().sort((a, b) => (b.dr ?? -1) - (a.dr ?? -1)), columns: [{ key: "url_from", label: "Linking page", render: (x) => urlCell(x.url_from), cls: "url" }, drCol, { key: "rank", label: "Page rank", num: true },
         { key: "anchor", label: "Anchor", render: (x) => esc(x.anchor) || '<span class="muted">(empty)</span>' }, { key: "dofollow", label: "Follow", render: (x) => (x.dofollow ? "dofollow" : '<span class="muted">nofollow</span>') },
         { key: "url_to", label: "Target page", render: (x) => urlCell(x.url_to), cls: "url" }, { key: "first_seen", label: "First seen" }] },
-      rd: { rows: dl.referring_domains, columns: [{ key: "domain", label: "Domain", render: (x) => domainLink(x.domain) }, { key: "rank", label: "Rank", num: true }, { key: "backlinks", label: "Backlinks", num: true }, { key: "first_seen", label: "First seen" }] } };
+      rd: { rows: dl.referring_domains, columns: [{ key: "domain", label: "Domain", render: (x) => domainLink(x.domain) }, drCol, { key: "backlinks", label: "Backlinks", num: true }, { key: "first_seen", label: "First seen" }] } };
     const sh = (k) => makeTable($("#dlt"), { csv: `${r.domain}-${k}`, pageSize: 25, ...dd[k] });
     sh("links");
     $("#out").querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => { $("#out").querySelectorAll("[data-dl]").forEach((x) => x.classList.toggle("active", x === b)); sh(b.dataset.dl); }));
   }
   if (!own) return;
   const defs = {
-    links: { rows: own.links, columns: [{ key: "url_from", label: "Linking page", render: (x) => urlCell(x.url_from), cls: "url" }, { key: "anchor", label: "Anchor", render: (x) => esc(x.anchor) || '<span class="muted">(empty)</span>' }, { key: "url_to", label: "Your page", render: (x) => urlCell(x.url_to), cls: "url" }] },
-    rd: { rows: r.referring_domains, columns: [{ key: "domain", label: "Domain" }, { key: "links", label: "Links", num: true }] },
+    links: { rows: own.links, columns: [{ key: "url_from", label: "Linking page", render: (x) => urlCell(x.url_from), cls: "url" }, drCol, { key: "anchor", label: "Anchor", render: (x) => esc(x.anchor) || '<span class="muted">(empty)</span>' }, { key: "url_to", label: "Your page", render: (x) => urlCell(x.url_to), cls: "url" }] },
+    rd: { rows: r.referring_domains, columns: [{ key: "domain", label: "Domain" }, drCol, { key: "links", label: "Links", num: true }] },
     pg: { rows: own.targets, columns: [{ key: "url", label: "Your page", render: (x) => urlCell(x.url), cls: "url" }, { key: "count", label: "Backlinks", num: true }] },
     an: { rows: r.anchors, columns: [{ key: "anchor", label: "Anchor text" }, { key: "links", label: "Links", num: true }] },
   };

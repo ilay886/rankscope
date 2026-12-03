@@ -115,7 +115,7 @@ def write(o: dict, topic: str) -> str:
         "replacement windows and doors; free written estimates; PA HIC #PA209178, NJ HIC #13VH14032800.\n\n"
         f"Rules: 80-140 words, plain friendly English for homeowners near {o['office']}, mention {o['office']} once naturally. "
         "Give one genuinely useful tip a homeowner can act on. NO phone numbers, NO web addresses, NO prices, NO discounts or offers, "
-        "NO hashtags, at most one emoji, no ALL CAPS. Don't claim awards, ratings or anything not in the facts. "
+        "NO hashtags, at most one emoji, no ALL CAPS. Don't claim awards, ratings or anything not in the facts, and don't describe how we work beyond the facts (no invented steps, guarantees or timelines). "
         "End with one short line inviting them to tap Learn more for a free estimate. Return only the post text.", "", 0.85).strip()
     return txt.strip('"').strip()[:1450]
 
