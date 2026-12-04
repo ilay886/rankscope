@@ -107,8 +107,20 @@ def _photo(uid: int, bid: int) -> int | None:
         return None
 
 
-def write(o: dict, topic: str) -> str:
-    txt = ai.ask(
+def _job_desc(pid: int | None) -> str:
+    if not pid:
+        return ""
+    try:
+        r = db.query_one("SELECT description FROM job_photos WHERE id=?", (pid,))
+        return (r["description"] or "").strip() if r else ""
+    except Exception:  # noqa: BLE001  (older database without the column)
+        return ""
+
+
+def write(o: dict, topic: str, job: str = "") -> str:
+    jobline = (f"The post's photo is from a recent job of ours: \"{job}\". Mention that job in one natural sentence, using only those words' facts.\n\n"
+               if job else "")
+    txt = ai.ask(jobline +
         f"Write a Google Business Profile update for {o['title']}, the {o['office']} office ({o['address']}). "
         f"Topic: {topic}.\n\nFacts you may use (use nothing else): licensed and insured roofing and exterior contractor; 25+ years of experience; "
         "roof replacement, roof repair, flat roofs, storm damage repair and help with insurance claims, siding, seamless gutters and leaf guards, "
@@ -132,7 +144,7 @@ def post_one(uid: int, o: dict, slot: str, test: bool = False) -> dict:
             return {"skipped": True}
         rid = cur.lastrowid
     try:
-        text = write(o, topic)
+        text = write(o, topic, _job_desc(pid))
         if not text or len(text) < 60:
             raise RuntimeError("The AI didn't return a usable post.")
         body_photo = f"{config.PUBLIC_URL}/p/jobphoto/{pid}/{photo_sig(pid)}.jpg" if (pid and config.PUBLIC_URL) else ""

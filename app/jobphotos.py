@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config, db
+from . import ai, config, db, notify
 
 PHOTO_DIR = Path(config.DB_PATH).parent / "jobphotos"
 MAX_PHOTOS = 20
@@ -41,9 +41,50 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS job_photos (
 _UA = {"User-Agent": "RankScope/1.0 (EcoGreen job photos; +https://ecogreenextrior.com)"}
 
 
+DEFAULT_TEMPLATE = "{service} in {town}, completed by our {office} team in {month}."
+
+
 def _init() -> None:
     db.execute(SCHEMA)
+    cols = {r["name"] for r in db.query("PRAGMA table_info(job_photos)")}
+    for c in ("job_key", "notes", "description"):
+        if c not in cols:
+            db.execute(f"ALTER TABLE job_photos ADD COLUMN {c} TEXT")
     PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def desc_settings() -> dict:
+    return {"mode": notify._setting("jobdesc_mode", "ai"), "template": notify._setting("jobdesc_template", DEFAULT_TEMPLATE)}
+
+
+def _template(tpl: str, f: dict) -> str:
+    out = tpl
+    for k, v in f.items():
+        out = out.replace("{" + k + "}", v or "")
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def describe(service: str, town: str, office: str, notes: str) -> str:
+    """The automatic description for a new job: written by the AI from facts only, or filled from the owner's template.
+    Never includes the street address, house number, customer names or prices."""
+    st = desc_settings()
+    town_s = re.sub(r",\s*(PA|NJ|DE)$", "", town or "") or office
+    f = {"service": service or "Exterior work", "town": town_s, "office": office, "month": time.strftime("%B %Y"), "notes": (notes or "").strip()}
+    if st["mode"] == "ai" and ai.ready():
+        try:
+            txt = ai.ask(
+                "Write a short description (1-3 sentences, 25-60 words) of a completed home exterior job, for a roofing company's "
+                "Google Business Profile photo and website.\n"
+                f"Facts (use nothing else): service: {f['service']}; town: {f['town']}; done by our {office} office team; "
+                f"month: {f['month']}; crew notes: {f['notes'] or 'none'}.\n"
+                "Rules: plain friendly English. Only facts above, never invent materials, sizes, durations, problems or results "
+                "that aren't in the notes. No street address, house number, customer names, prices, phone numbers, web addresses, "
+                "hashtags or emoji. Return only the description.", "", 0.5).strip().strip('"')
+            if 20 <= len(txt) <= 600:
+                return txt
+        except Exception:  # noqa: BLE001  (AI busy or off: the template still gives every job a description)
+            pass
+    return _template(st["template"] or DEFAULT_TEMPLATE, f)
 
 
 def _slug(s: str) -> str:
@@ -121,7 +162,7 @@ def locate(user: dict, address: str | None = None, lat: float | None = None, lng
             "all": [{"office": o["office"], "dist_mi": round(o["dist_km"] * 0.621, 1)} for o in offs]}
 
 
-def save(user: dict, service: str, images: list[str], lat: float | None, lng: float | None, address: str | None) -> dict:
+def save(user: dict, service: str, images: list[str], lat: float | None, lng: float | None, address: str | None, notes: str = "") -> dict:
     _init()
     if not images:
         raise ValueError("Add at least one photo.")
@@ -130,6 +171,9 @@ def save(user: dict, service: str, images: list[str], lat: float | None, lng: fl
     loc = locate(user, address, lat, lng)
     o = loc["office"]
     base = "-".join(x for x in (_slug(service) or "job", _slug(loc["town"]) or _slug(o["office"])) if x)
+    notes = (notes or "").strip()[:1000]
+    desc = describe(service, loc["town"], o["office"], notes)
+    job_key = f"{int(time.time())}-{user['id']}"
     saved = []
     for i, data in enumerate(images, 1):
         raw = base64.b64decode(data.split(",", 1)[-1], validate=False)
@@ -141,11 +185,12 @@ def save(user: dict, service: str, images: list[str], lat: float | None, lng: fl
         stamp = time.strftime("%Y%m%d-%H%M%S")
         name = f"{base}-{stamp}-{i}.{ext}"
         (PHOTO_DIR / name).write_bytes(raw)
-        pid = db.execute("INSERT INTO job_photos (user_id, business_id, office, service, address, town, lat, lng, dist_km, filename, created) "
-                         "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                         (user["id"], o["id"], o["office"], service, loc["label"], loc["town"], loc["lat"], loc["lng"], o["dist_km"], name, time.time()))
+        pid = db.execute("INSERT INTO job_photos (user_id, business_id, office, service, address, town, lat, lng, dist_km, filename, created, job_key, notes, description) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (user["id"], o["id"], o["office"], service, loc["label"], loc["town"], loc["lat"], loc["lng"], o["dist_km"], name, time.time(),
+                          job_key, notes, desc))
         saved.append(pid)
-    return {"saved": len(saved), "office": o["office"], "dist_mi": round(o["dist_km"] * 0.621, 1), "gbp_url": o["gbp_url"],
+    return {"saved": len(saved), "description": desc, "office": o["office"], "dist_mi": round(o["dist_km"] * 0.621, 1), "gbp_url": o["gbp_url"],
             "town": loc["town"], "no_profile": not o["gbp_id"],
             "nearest_with_profile": (loc["nearest_with_profile"] or {}).get("office")}
 
@@ -158,7 +203,7 @@ def listing(user: dict) -> dict:
         o = offs.get(r["business_id"]) or {}
         r["gbp_url"] = o.get("gbp_url")
         r["dist_mi"] = round((r["dist_km"] or 0) * 0.621, 1)
-    return {"items": rows, "offices": [{"office": o["office"], "address": o["address"], "gbp_url": o["gbp_url"]} for o in offs.values()]}
+    return {"desc_settings": desc_settings(), "items": rows, "offices": [{"office": o["office"], "address": o["address"], "gbp_url": o["gbp_url"]} for o in offs.values()]}
 
 
 def path_for(user: dict, pid: int) -> Path | None:
@@ -177,3 +222,16 @@ def delete(user: dict, pid: int) -> None:
     db.execute("DELETE FROM job_photos WHERE id=? AND user_id=?", (pid, user["id"]))
     if p:
         p.unlink(missing_ok=True)
+
+
+def set_description(user: dict, pid: int, text: str) -> None:
+    """Edit a job's description: applies to every photo saved with that job."""
+    _init()
+    r = db.query_one("SELECT job_key FROM job_photos WHERE id=? AND user_id=?", (pid, user["id"]))
+    if not r:
+        raise ValueError("Photo not found.")
+    t = (text or "").strip()[:1000]
+    if r["job_key"]:
+        db.execute("UPDATE job_photos SET description=? WHERE job_key=? AND user_id=?", (t, r["job_key"], user["id"]))
+    else:
+        db.execute("UPDATE job_photos SET description=? WHERE id=? AND user_id=?", (t, pid, user["id"]))

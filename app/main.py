@@ -1478,6 +1478,7 @@ class JobLocIn(BaseModel):
 class JobPhotosIn(JobLocIn):
     service: str = Field(default="", max_length=80)
     images: list[str]
+    notes: str | None = Field(default=None, max_length=1000)
 
 
 class PostSettingsIn(BaseModel):
@@ -1583,7 +1584,7 @@ def jobphotos_locate(body: JobLocIn, user=User):
 @app.post("/api/jobphotos")
 def jobphotos_save(body: JobPhotosIn, user=User):
     try:
-        return jobphotos.save(user, body.service, body.images, body.lat, body.lng, body.address)
+        return jobphotos.save(user, body.service, body.images, body.lat, body.lng, body.address, body.notes or "")
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -1591,6 +1592,33 @@ def jobphotos_save(body: JobPhotosIn, user=User):
 @app.get("/api/jobphotos")
 def jobphotos_list(user=User):
     return jobphotos.listing(user)
+
+
+class JobDescIn(BaseModel):
+    text: str
+
+
+@app.post("/api/jobphotos/{pid}/description")
+def jobphotos_desc(pid: int, body: JobDescIn, user=User):
+    try:
+        jobphotos.set_description(user, pid, body.text)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"ok": True}
+
+
+class JobDescSettingsIn(BaseModel):
+    mode: str | None = None
+    template: str | None = None
+
+
+@app.post("/api/jobphotos/desc-settings")
+def jobphotos_desc_settings(body: JobDescSettingsIn, user=User):
+    if body.mode in ("ai", "template"):
+        google.set_setting("jobdesc_mode", body.mode)
+    if body.template is not None:
+        google.set_setting("jobdesc_template", body.template.strip()[:500] or jobphotos.DEFAULT_TEMPLATE)
+    return jobphotos.desc_settings()
 
 
 @app.get("/api/jobphotos/{pid}/file")

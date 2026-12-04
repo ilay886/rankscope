@@ -394,6 +394,9 @@ views.jobphotos = async () => {
       <h2 style="margin-top:18px">3. Photos</h2>
       <input type="file" id="jpFiles" accept="image/*" multiple style="width:100%">
       <div id="jpPrev" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px;margin-top:8px"></div>
+      <h2 style="margin-top:18px">4. Notes from the crew <span class="muted" style="font-size:12px;font-weight:400">(optional)</span></h2>
+      <textarea id="jpNotes" rows="2" style="width:100%" placeholder="e.g. full tear-off, GAF Timberline HDZ Charcoal, new ridge vent, done in 2 days"></textarea>
+      <p class="muted" style="font-size:12px;margin:4px 0 0">RankScope writes the job description automatically from the service, town and these notes. No address or customer names.</p>
       <button class="btn" id="jpGo" style="width:100%;margin-top:14px" disabled>Save photos for this office</button>
       <div id="jpMsg" style="margin-top:10px"></div></div>
     <div class="card"><h2>Photo rules (Google)</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7">
@@ -403,6 +406,12 @@ views.jobphotos = async () => {
       <li>Don't show house numbers, license plates or people who didn't agree to be in the photo.</li>
       <li>A few photos every week beats a big batch once a month.</li></ul>
       <h2 style="margin-top:16px">Your offices</h2><table>${d.offices.map((o) => `<tr><td><b>${esc(o.office)}</b><div class="muted" style="font-size:11px">${esc(o.address || "")}</div></td><td>${o.gbp_url ? `<a href="${o.gbp_url}" target="_blank" rel="noopener">Google photos ↗</a>` : '<span class="chip warning">No Google profile</span>'}</td></tr>`).join("")}</table></div></div>
+    <div class="card section" id="jdSet"><div class="card-head"><h2>Automatic job description</h2><span class="muted" style="font-size:12px">Applies to every new job you save.</span></div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-bottom:8px">
+        <label><input type="radio" name="jdm" value="ai" ${d.desc_settings.mode === "ai" ? "checked" : ""}> Written by AI from the job facts (different wording each job)</label>
+        <label><input type="radio" name="jdm" value="template" ${d.desc_settings.mode === "template" ? "checked" : ""}> Use my template</label></div>
+      <div style="display:flex;gap:8px"><input id="jdTpl" style="flex:1" value="${esc(d.desc_settings.template)}"><button class="btn secondary small" id="jdSave">Save</button></div>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Template words: {service} {town} {office} {month} {notes}. The template is also the backup when the AI is busy.</p></div>
     <div class="card section"><div class="card-head"><h2>Saved job photos</h2><span class="muted" style="font-size:12px">Upload the "Ready" ones on each office's Google profile, then mark them uploaded.</span></div>
       ${Object.keys(byOffice).length ? Object.entries(byOffice).map(([off, xs]) => {
         const ready = xs.filter((x) => x.status !== "uploaded").length;
@@ -411,6 +420,8 @@ views.jobphotos = async () => {
             <img src="/api/jobphotos/${x.id}/file" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px">
             <div style="font-size:12px;margin-top:4px"><b>${esc(x.service || "Job")}</b> · ${esc(x.town || "")}</div>
             <div class="muted" style="font-size:11px">${ago(x.created)} · ${x.dist_mi} mi from office</div>
+            ${x.description ? `<p style="font-size:12px;margin:6px 0 0;line-height:1.4" data-desc="${x.id}">${esc(x.description)}</p>` : ""}
+            <div style="display:flex;gap:8px;margin-top:2px">${x.description ? `<button class="link-btn" style="font-size:11px" data-cpd="${esc(x.description)}">Copy text</button>` : ""}<button class="link-btn" style="font-size:11px" data-ed="${x.id}" data-t="${esc(x.description || "")}">${x.description ? "Edit" : "Add description"}</button></div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px"><a class="btn secondary small" href="/api/jobphotos/${x.id}/file?dl=1">Download</a>
             <button class="btn secondary small" data-up="${x.id}" data-v="${x.status !== "uploaded"}">${x.status === "uploaded" ? "Undo" : "✓ Uploaded"}</button>
             <button class="btn secondary small" data-del="${x.id}" title="Delete">✕</button></div></div>`).join("")}</div>`;
@@ -445,12 +456,23 @@ views.jobphotos = async () => {
     try {
       const images = []; for (const f of files) images.push(await jobImg(f));
       $("#jpMsg").innerHTML = loading("Saving…");
-      const body = { service: $("#jpSvc").value, images, ...(where.address ? { address: where.address } : { lat: where.lat, lng: where.lng }) };
+      const body = { service: $("#jpSvc").value, notes: $("#jpNotes").value.trim(), images, ...(where.address ? { address: where.address } : { lat: where.lat, lng: where.lng }) };
       const r = await api("/api/jobphotos", { method: "POST", body });
-      toast(`${r.saved} photo${r.saved > 1 ? "s" : ""} saved for ${r.office}`);
+      toast(`${r.saved} photo${r.saved > 1 ? "s" : ""} saved for ${r.office}${r.description ? " with a job description" : ""}`);
       views.jobphotos();
     } catch (e) { $("#jpMsg").innerHTML = errorBox(e); $("#jpGo").disabled = false; }
   };
+  view.querySelectorAll("[data-cpd]").forEach((b) => (b.onclick = () => copyText(b.dataset.cpd)));
+  view.querySelectorAll("[data-ed]").forEach((b) => (b.onclick = async () => {
+    const t = prompt("Job description (applies to every photo from this job):", b.dataset.t);
+    if (t === null) return;
+    try { await api(`/api/jobphotos/${b.dataset.ed}/description`, { method: "POST", body: { text: t } }); views.jobphotos(); } catch (e) { toast(e.message, true); }
+  }));
+  $("#jdSave").onclick = async () => {
+    const mode = (view.querySelector("[name=jdm]:checked") || {}).value || "ai";
+    try { await api("/api/jobphotos/desc-settings", { method: "POST", body: { mode, template: $("#jdTpl").value } }); toast("Saved. New jobs will use this."); } catch (e) { toast(e.message, true); }
+  };
+  view.querySelectorAll("[name=jdm]").forEach((r) => (r.onchange = () => $("#jdSave").click()));
   view.querySelectorAll("[data-up]").forEach((b) => b.onclick = async () => { await api(`/api/jobphotos/${b.dataset.up}/uploaded?uploaded=${b.dataset.v}`, { method: "POST" }); views.jobphotos(); });
   view.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => { if (!confirm("Delete this photo from RankScope?")) return; await api(`/api/jobphotos/${b.dataset.del}`, { method: "DELETE" }); views.jobphotos(); });
 };
