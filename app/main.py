@@ -1833,6 +1833,21 @@ class SendIn(BaseModel):
     reminder: bool = False
 
 
+class QuickAskIn(BaseModel):
+    name: str = ""
+    phone: str = ""
+    email: str = ""
+
+
+@app.post("/api/local/businesses/{bid}/customers/quick")
+def customers_quick(bid: int, body: QuickAskIn, user=User):
+    b = _biz(bid, user)
+    try:
+        return reputation.quick(b, user, body.name, body.phone, body.email)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.post("/api/local/businesses/{bid}/customers/{cid}/send")
 async def customers_send(bid: int, cid: int, body: SendIn, user=User):
     b = _biz(bid, user)

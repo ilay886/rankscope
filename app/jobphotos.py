@@ -203,7 +203,7 @@ def listing(user: dict) -> dict:
         o = offs.get(r["business_id"]) or {}
         r["gbp_url"] = o.get("gbp_url")
         r["dist_mi"] = round((r["dist_km"] or 0) * 0.621, 1)
-    return {"desc_settings": desc_settings(), "items": rows, "offices": [{"office": o["office"], "address": o["address"], "gbp_url": o["gbp_url"]} for o in offs.values()]}
+    return {"desc_settings": desc_settings(), "items": rows, "offices": [{"id": o["id"], "office": o["office"], "address": o["address"], "gbp_url": o["gbp_url"]} for o in offs.values()]}
 
 
 def path_for(user: dict, pid: int) -> Path | None:

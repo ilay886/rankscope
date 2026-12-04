@@ -383,6 +383,16 @@ views.jobphotos = async () => {
   const byOffice = {};
   d.items.forEach((x) => (byOffice[x.office] ||= []).push(x));
   view.innerHTML = `<div class="page-head"><h1>Job Photos</h1><p class="muted">Snap real photos at the job. RankScope sends each job to the Google profile of the <b>closest office</b>, which is what helps you rank in that area.</p></div>
+    <div class="card" id="raCard" style="margin-bottom:16px;border:2px solid var(--accent,#1a73e8)"><div class="card-head"><h2>⭐ Ask this customer for a Google review</h2><a href="#/local?id=${(d.offices[0] || {}).id || ""}&tab=requests" id="raAll" style="font-size:12px">Everyone you asked →</a></div>
+      <p class="muted" style="margin:0 0 10px;font-size:13px">Best moment: right when the job is done and the customer is happy. Takes 10 seconds. Ask every customer, not only the happy ones (Google's rule).</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px">
+        <input id="raName" placeholder="Customer first name">
+        <input id="raPhone" type="tel" placeholder="Cell number">
+        <input id="raMail" type="email" placeholder="Email (optional)">
+        <select id="raOff">${d.offices.map((o) => `<option value="${o.id}">${esc(o.office)} office</option>`).join("")}</select></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn" data-ra="text">💬 Send text</button><button class="btn secondary" data-ra="whatsapp">WhatsApp</button><button class="btn secondary" data-ra="email">✉ Email</button></div>
+      <div id="raMsg" class="muted" style="font-size:12px;margin-top:8px"></div></div>
     <div class="grid g2" style="grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)">
     <div class="card"><h2>1. Where's the job?</h2>
       <button class="btn" id="jpGps" style="width:100%">📍 Use my location (I'm at the job)</button>
@@ -426,8 +436,32 @@ views.jobphotos = async () => {
             <button class="btn secondary small" data-up="${x.id}" data-v="${x.status !== "uploaded"}">${x.status === "uploaded" ? "Undo" : "✓ Uploaded"}</button>
             <button class="btn secondary small" data-del="${x.id}" title="Delete">✕</button></div></div>`).join("")}</div>`;
       }).join("") : '<p class="muted">No photos yet. Add the first job above.</p>'}</div>`;
+  const raPick = (name) => { const o = d.offices.find((x) => x.office === name); if (o) $("#raOff").value = o.id; };
+  $("#raOff").onchange = () => { $("#raAll").href = `#/local?id=${$("#raOff").value}&tab=requests`; };
+  view.querySelectorAll("[data-ra]").forEach((btn) => (btn.onclick = async () => {
+    const ch = btn.dataset.ra, bid = $("#raOff").value;
+    // Open the window first (phones block pop-ups opened after a wait), then point it at the message.
+    const w = ch === "whatsapp" ? window.open("about:blank", "_blank") : null;
+    try {
+      const c = await api(`/api/local/businesses/${bid}/customers/quick`, { method: "POST", body: { name: $("#raName").value, phone: ch === "email" ? $("#raPhone").value : $("#raPhone").value || "", email: $("#raMail").value } });
+      if (ch === "email") {
+        if (!c.email) throw new Error("Add the customer's email first.");
+        if (c.email_ready) { await api(`/api/local/businesses/${bid}/customers/${c.id}/send`, { method: "POST", body: { reminder: false } }); $("#raMsg").textContent = `Email sent to ${c.email}.`; toast("Review request emailed."); }
+        else { window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}&su=${encodeURIComponent("Thank you from " + (d.offices.find((o) => String(o.id) === bid) || {}).office + " - quick favor?")}&body=${encodeURIComponent(c.sms)}`, "_blank");
+          await api(`/api/local/businesses/${bid}/customers/${c.id}/mark`, { method: "POST", body: { status: "sent", channel: "email" } }); $("#raMsg").textContent = "Gmail opened with the message. Press Send there."; }
+      } else {
+        if (!c.phone) throw new Error("Add the customer's cell number first.");
+        const num = c.phone.replace(/\D/g, "").replace(/^(\d{10})$/, "1$1");
+        const url = ch === "whatsapp" ? `https://wa.me/${num}?text=${encodeURIComponent(c.sms)}` : `sms:${c.phone.replace(/[^\d+]/g, "")}?&body=${encodeURIComponent(c.sms)}`;
+        if (w) w.location = url; else location.href = url;
+        await api(`/api/local/businesses/${bid}/customers/${c.id}/mark`, { method: "POST", body: { status: "sent", channel: ch } });
+        $("#raMsg").textContent = `${ch === "whatsapp" ? "WhatsApp" : "Your messages app"} opened with the review link for ${c.name || "the customer"}. Press Send there.${c.asked_before ? " (You asked this customer before.)" : ""}`;
+      }
+      $("#raName").value = $("#raPhone").value = $("#raMail").value = "";
+    } catch (e) { if (w) w.close(); toast(e.message, true); }
+  }));
   const showWhere = (r) => {
-    where = r;
+    where = r; raPick(r.office);
     $("#jpWhere").innerHTML = `<div class="ok-box">Job in <b>${esc(r.town || r.label || "this spot")}</b> → goes to the <b>${esc(r.office)}</b> office (${r.dist_mi} mi away).
       ${r.has_profile ? "" : `<br><b>${esc(r.office)} has no Google profile yet</b>, so these photos will wait here. ${r.nearest_with_profile ? `The closest office with a profile is ${esc(r.nearest_with_profile)}.` : ""}`}</div>`;
     $("#jpGo").disabled = !files.length;

@@ -301,6 +301,27 @@ def customers(b: dict, user: dict) -> dict:
             "daily_cap": DAILY_CAP, "auto": bool((_settings(b["id"])).get("auto_remind", True))}
 
 
+def quick(b: dict, user: dict, name: str, phone: str, mail: str) -> dict:
+    """Ask one customer right after the job: add them (or find them if already there) and return the ready text and link."""
+    name, phone, mail = (name or "").strip()[:80], (phone or "").strip(), (mail or "").strip().lower()
+    if len(re.sub(r"\D", "", phone)) < 9 and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", mail):
+        raise ValueError("Add the customer's cell number or email.")
+    add_customers(b["id"], [{"name": name, "email": mail, "phone": phone}])
+    d = re.sub(r"\D", "", phone)
+    rows = db.query("SELECT * FROM review_customers WHERE business_id=? ORDER BY id DESC", (b["id"],))
+    c = next((r for r in rows if (d and re.sub(r"\D", "", r["phone"] or "") == d) or (mail and r["email"] == mail)), None)
+    if not c:
+        raise ValueError("Couldn't save the customer.")
+    if name and not c["name"]:
+        db.execute("UPDATE review_customers SET name=? WHERE id=?", (name, c["id"]))
+        c["name"] = name
+    if c["status"] == "opted_out":
+        raise ValueError(f"{c['name'] or 'This customer'} asked not to be contacted.")
+    sender = user.get("name") or (notify.smtp_config()["user"] or "").split("@")[0] or "The team"
+    return {"id": c["id"], "name": c["name"], "phone": c["phone"], "email": c["email"], "sms": fill(template(b["id"])["sms"], b, c, sender),
+            "email_ready": notify.email_enabled(), "asked_before": bool(c["sent_at"])}
+
+
 def _settings(bid: int) -> dict:
     from . import local
     return local.snapshot(bid, "request_settings") or {}
