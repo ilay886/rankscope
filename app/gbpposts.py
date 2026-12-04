@@ -42,8 +42,17 @@ def _season(m: int) -> str:
     return "winter" if m in (12, 1, 2) else "spring" if m in (3, 4, 5) else "summer" if m in (6, 7, 8) else "fall"
 
 
+MAX_TRIES = 3
+RETRY_AFTER = 30 * 60  # a failed post is tried again 30 minutes later, up to 3 times that day
+
+
 def ensure() -> None:
     db.execute(SCHEMA)
+    cols = {r["name"] for r in db.query("PRAGMA table_info(gbp_posts)")}
+    if "tries" not in cols:
+        db.execute("ALTER TABLE gbp_posts ADD COLUMN tries INTEGER NOT NULL DEFAULT 1")
+    if "tried" not in cols:
+        db.execute("ALTER TABLE gbp_posts ADD COLUMN tried REAL")
 
 
 def _s(k: str, d: str = "") -> str:
@@ -140,9 +149,16 @@ def post_one(uid: int, o: dict, slot: str, test: bool = False) -> dict:
     with db.tx() as c:  # claim the slot atomically, so a restart or a second loop can never post twice
         cur = c.execute("INSERT OR IGNORE INTO gbp_posts (business_id, office, slot, topic, url, photo_id, status, created) VALUES (?,?,?,?,?,?,?,?)",
                         (o["id"], o["office"], slot, topic, o["url"], pid, "writing", time.time()))
-        if cur.rowcount != 1:
-            return {"skipped": True}
-        rid = cur.lastrowid
+        if cur.rowcount == 1:
+            rid = cur.lastrowid
+            c.execute("UPDATE gbp_posts SET tried=? WHERE id=?", (time.time(), rid))
+        else:  # already claimed: retry only a failed one, after a pause, a few times
+            cur = c.execute("UPDATE gbp_posts SET status='writing', error=NULL, tries=tries+1, tried=?, topic=?, photo_id=? "
+                            "WHERE business_id=? AND slot=? AND status='failed' AND tries<? AND COALESCE(tried, created)<?",
+                            (time.time(), topic, pid, o["id"], slot, MAX_TRIES, time.time() - RETRY_AFTER))
+            if cur.rowcount != 1:
+                return {"skipped": True}
+            rid = c.execute("SELECT id FROM gbp_posts WHERE business_id=? AND slot=?", (o["id"], slot)).fetchone()[0]
     try:
         text = write(o, topic, _job_desc(pid))
         if not text or len(text) < 60:
