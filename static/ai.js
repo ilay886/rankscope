@@ -225,7 +225,8 @@ function aiEditorTools(brief, ed, changed, titleEl, getScore) {
   const bar = $("#aitb");
   if (!bar) return;
   const acts = [["outline", "Outline"], ["draft", "Write article"], ["section", "Next section"], ["improve", "Improve selection"], ["faq", "Add FAQ"], ["terms", "Add missing terms"], ["titles", "Title ideas"]];
-  bar.innerHTML = `<div class="ai-menu"><button type="button" class="btn small ai-btn" id="aiMenuBtn">✨ AI writer ▾</button><div class="ai-pop hidden" id="aiPop">${acts.map(([k, l]) => `<button type="button" data-ai="${k}">${l}</button>`).join("")}</div></div>`;
+  const flows = [["flow_outline", "1 · Outline with real experience"], ["flow_dupes", "2 · Hunt duplicate pages"], ["flow_trim", "3 · Cut the padding"], ["flow_facts", "4 · Fact check before publishing"]];
+  bar.innerHTML = `<div class="ai-menu"><button type="button" class="btn small ai-btn" id="aiMenuBtn">✨ AI writer ▾</button><div class="ai-pop hidden" id="aiPop">${acts.map(([k, l]) => `<button type="button" data-ai="${k}">${l}</button>`).join("")}<div class="muted" style="font-size:11px;padding:8px 10px 2px;border-top:1px solid var(--line,#e5e7eb);margin-top:4px">CONTENT WORKFLOW</div>${flows.map(([k, l]) => `<button type="button" data-flow="${k}">${l}</button>`).join("")}</div></div>`;
   let saved = null;
   const pop = $("#aiPop");
   $("#aiMenuBtn").onmousedown = (e) => e.preventDefault();
@@ -238,6 +239,46 @@ function aiEditorTools(brief, ed, changed, titleEl, getScore) {
   const panel = document.createElement("div");
   panel.className = "ai-panel hidden";
   ed.before(panel);
+  // the 4-step content workflow: a small form for what each step needs, then the answer to read and copy (never auto-replaces text)
+  const FLOW_FORM = {
+    flow_outline: { title: "Outline with real experience", help: "Marks every spot that needs your own experience, real numbers or a case from the field, and leaves [brackets] for you to fill. Nothing invented.",
+      fields: [["topic", "Topic", () => brief.keyword], ["notes", "Notes for the AI (optional)", () => ""]] },
+    flow_dupes: { title: "Hunt duplicate pages", help: "Compares the draft in the editor with pages already on your site: repeated angles, near-identical paragraphs, pages where only the town or service changes. For each overlap: merge, delete or rewrite.",
+      fields: [["pages", "Your site: type the domain (uses its latest Site Audit) or paste page URLs / topics", () => localStorage.getItem("rs_flow_site") || ""]] },
+    flow_trim: { title: "Cut the padding", help: "Shortens and sharpens the draft in the editor. Adds nothing new, and lists the sentences that read like generic SEO padding.",
+      fields: [["intent", "What was the reader searching for?", () => brief.keyword]] },
+    flow_facts: { title: "Fact check before publishing", help: "Lists every factual claim to verify by hand, assumptions that may be out of date, and what kind of primary source can confirm each. It doesn't fix or invent sources.",
+      fields: [["topic", "Topic", () => brief.keyword], ["year", "Year", () => String(new Date().getFullYear())]] },
+  };
+  pop.querySelectorAll("[data-flow]").forEach((b) => {
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => {
+      pop.classList.add("hidden");
+      if (!aiGuard()) return;
+      const k = b.dataset.flow, f = FLOW_FORM[k];
+      panel.classList.remove("hidden");
+      panel.innerHTML = `<div class="card-head" style="margin:0 0 6px"><b>✨ ${esc(f.title)}</b><button type="button" class="link-btn" id="aiX">Close</button></div>
+        <p class="muted" style="font-size:12px;margin:0 0 8px">${esc(f.help)}</p>
+        <form id="flowF" class="form-grid">${f.fields.map(([n, l, v]) => `<label>${esc(l)}${n === "pages" ? `<textarea name="${n}" rows="3">${esc(v())}</textarea>` : `<input name="${n}" value="${esc(v())}">`}</label>`).join("")}
+        <div><button class="btn small">Run</button></div></form><div id="flowOut"></div>`;
+      $("#aiX").onclick = () => panel.classList.add("hidden");
+      $("#flowF").onsubmit = async (e) => {
+        e.preventDefault();
+        const body = { action: k, draft: ed.innerHTML };
+        new FormData(e.target).forEach((v, n) => (body[n] = String(v)));
+        if (body.pages) { try { localStorage.setItem("rs_flow_site", body.pages.slice(0, 2000)); } catch (x) { /* private mode */ } }
+        const out = $("#flowOut");
+        out.innerHTML = aiThinking(k === "flow_dupes" ? "Comparing with your site's pages…" : "Working…");
+        try {
+          const r = await api("/api/ai/flow", { method: "POST", body });
+          out.innerHTML = `<div style="display:flex;gap:6px;margin:8px 0">${k === "flow_outline" ? '<button type="button" class="btn small" id="flIns">Insert outline</button>' : ""}<button type="button" class="btn secondary small" id="flCp">Copy</button></div><div id="flTxt"></div>`;
+          mdInto($("#flTxt"), r.text);
+          $("#flCp").onclick = () => copyText(r.text);
+          if ($("#flIns")) $("#flIns").onclick = () => { ed.insertAdjacentHTML("beforeend", outlineHtml(r.text)); changed(); panel.classList.add("hidden"); };
+        } catch (err) { out.innerHTML = errorBox(err); }
+      };
+    };
+  });
   pop.querySelectorAll("[data-ai]").forEach((b) => {
     b.onmousedown = (e) => e.preventDefault();
     b.onclick = async () => {

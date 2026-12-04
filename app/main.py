@@ -1,5 +1,6 @@
 """RankScope — a self-hosted SEO toolkit. Run:  uvicorn app.main:app --port 8000"""
 import asyncio
+import html as html_lib
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -2274,6 +2275,81 @@ async def ai_write(body: WriteIn, user=User):
     prompt = "\n".join(info) + f"\n\nTask: {instr}\nWrite in the same language as the keyword."
     out = await _run(ai.ask, prompt, "", 0.7)
     out = re.sub(r"^```(?:html)?\s*|\s*```$", "", out.strip())
+    return {"text": out}
+
+
+# The 4-step content workflow (the owner's own prompts): outline with real experience, duplicate hunt, cut padding, fact check
+FLOW_PROMPTS = {
+    "flow_outline": ("כתוב מתאר למאמר על {topic} לקורא שכבר מכיר את ההגדרות הבסיסיות.\n"
+                     "סמן בכל סעיף איפה צריך ניסיון אישי, מספרים אמיתיים או מקרה מהשטח.\n"
+                     "במקומות האלה השאר מקום ריק בסוגריים מרובעים, עם תיאור קצר של מה שאני צריך להשלים.\n"
+                     "אל תמציא דוגמאות, נתונים או ציטוטים. אם חסר לך מידע, תשאל אותי.\n{notes}"
+                     "\nWrite the outline in the language of the topic. Use markdown headings (##, ###)."),
+    "flow_dupes": ("השווה את הטיוטה הזו לעמודים שכבר קיימים באתר שלי: {pages}\n"
+                   "סמן זוויות שחוזרות על עצמן, פסקאות כמעט זהות ועמודים שבהם רק שם העיר או השירות התחלף.\n"
+                   "לכל חפיפה כתוב: למזג, למחוק או לשכתב.\n"
+                   "ותגיד מה העמוד הזה צריך לתת שאין באף עמוד אחר באתר.\n"
+                   "Answer in Hebrew; quote page titles and sentences in their original language.\n"
+                   "הטיוטה:\n{draft}"),
+    "flow_trim": ("ערוך את הטיוטה: מחק מילוי, ניסוחים שחוזרים על עצמם ומילות מפתח שמופיעות בצורה לא טבעית.\n"
+                  "כל טענה שנשארת צריכה לענות ישירות על מה שהקורא חיפש: {intent}.\n"
+                  "סמן כל משפט שנשמע כמו ריפוד SEO כללי.\n"
+                  "אל תוסיף מידע חדש. רק תקצר ותחדד.\n"
+                  "Return the edited draft in its original language first, then a short list (in Hebrew) of the sentences you marked as SEO padding and what you cut.\n"
+                  "הטיוטה:\n{draft}"),
+    "flow_facts": ("עבור על המאמר וחפש הנחות שכבר לא נכונות, ושינויים חדשים בנושא {topic} בשנת {year} שחסרים בו.\n"
+                   "רשום כל טענה עובדתית שצריך לאמת ידנית לפני פרסום.\n"
+                   "ליד כל טענה כתוב איזה סוג מקור ראשוני יכול לאשר אותה.\n"
+                   "אל תתקן בעצמך ואל תמציא מקורות. רק רשימה.\n"
+                   "Answer in Hebrew; quote each claim in the article's original language.\n"
+                   "המאמר:\n{draft}"),
+}
+
+
+class FlowIn(BaseModel):
+    action: str
+    topic: str = ""
+    draft: str = ""
+    pages: str = ""
+    intent: str = ""
+    year: str = ""
+    notes: str = ""
+
+
+def _site_pages(spec: str, user: dict) -> str:
+    """A domain → titles of that site's pages from its latest finished audit; anything else is used as typed."""
+    s = spec.strip()
+    if not s or "\n" in s or " " in s.strip() or "," in s:
+        return s
+    host = re.sub(r"^https?://|/.*$", "", s).removeprefix("www.").lower()
+    a = db.query_one("SELECT id FROM audits WHERE status='done' AND (start_url LIKE ? OR start_url LIKE ?) ORDER BY id DESC LIMIT 1",
+                     (f"%://{host}%", f"%://www.{host}%"))
+    if not a:
+        return s
+    rows = db.query("SELECT url, data FROM audit_pages WHERE audit_id=? AND status_code=200 LIMIT 800", (a["id"],))
+    out = []
+    for r in rows:
+        d = json.loads(r["data"])
+        out.append(f"- {re.sub(r'^https?://[^/]+', '', r['url']) or '/'} | {d.get('title') or ''} | H1: {' / '.join(d.get('h1') or [])}")
+    return f"(pages of {host}: URL | title | H1)\n" + "\n".join(out)
+
+
+@app.post("/api/ai/flow")
+async def ai_flow(body: FlowIn, user=User):
+    tpl = FLOW_PROMPTS.get(body.action)
+    if not tpl:
+        raise HTTPException(400, "Unknown action")
+    draft = re.sub(r"<(br|/p|/h[1-6]|/li)>", "\n", body.draft or "", flags=re.I)
+    draft = re.sub(r"<h([1-3])[^>]*>", lambda m: "\n" + "#" * int(m.group(1)) + " ", draft)
+    draft = html_lib.unescape(re.sub(r"<[^>]+>", "", draft)).strip()[:20000]
+    if body.action != "flow_outline" and len(draft.split()) < 40:
+        raise HTTPException(400, "Write or paste the draft in the editor first (at least a few paragraphs).")
+    if body.action == "flow_dupes" and not body.pages.strip():
+        raise HTTPException(400, "Type your site's domain, or paste the list of your pages or topics.")
+    pages = await _run(_site_pages, body.pages, user) if body.action == "flow_dupes" else ""
+    prompt = tpl.format(topic=body.topic or "this topic", draft=draft, pages=pages[:30000], intent=body.intent or body.topic,
+                        year=body.year or time.strftime("%Y"), notes=(f"\nהערות שלי: {body.notes}" if body.notes.strip() else ""))
+    out = await _run(ai.ask, prompt, "", 0.4)
     return {"text": out}
 
 
