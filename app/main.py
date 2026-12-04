@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -52,7 +52,9 @@ async def lifespan(_app: FastAPI):
     task = asyncio.create_task(jobs.loop()) if config.JOBS_ENABLED else None
     leads_task = asyncio.create_task(leads.loop())
     posts_task = asyncio.create_task(gbpposts.loop())
+    outreach_task = asyncio.create_task(outreach.loop())
     yield
+    outreach_task.cancel()
     leads_task.cancel()
     posts_task.cancel()
     if task:
@@ -1587,6 +1589,56 @@ def jobphotos_save(body: JobPhotosIn, user=User):
         return jobphotos.save(user, body.service, body.images, body.lat, body.lng, body.address, body.notes or "")
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+class OutreachIn(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    office: str | None = None
+    kind: str | None = None
+    page_url: str | None = None
+    site: str | None = None
+    why: str | None = None
+    contact: str | None = None
+    contact_kind: str | None = None
+    subject: str | None = None
+    body: str | None = Field(default=None, max_length=5000)
+    status: str | None = None
+    notes: str | None = None
+    link_url: str | None = None
+
+
+@app.get("/api/outreach")
+def outreach_list(user=User):
+    return outreach.listing(user["id"])
+
+
+@app.post("/api/outreach")
+def outreach_add(body: list[OutreachIn], user=User):
+    n = 0
+    for d in body[:200]:
+        if d.name:
+            n += 1 if outreach.add(user["id"], d.model_dump()) else 0
+    return {"added": n}
+
+
+@app.patch("/api/outreach/{oid}")
+def outreach_update(oid: int, body: OutreachIn, user=User):
+    outreach.update(user["id"], oid, body.model_dump())
+    return {"ok": True}
+
+
+@app.delete("/api/outreach/{oid}")
+def outreach_delete(oid: int, user=User):
+    outreach.delete(user["id"], oid)
+    return {"ok": True}
+
+
+@app.post("/api/outreach/{oid}/check")
+async def outreach_check(oid: int, user=User):
+    try:
+        return await _run(outreach.check, user["id"], oid)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @app.get("/api/jobphotos")

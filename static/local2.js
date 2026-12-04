@@ -477,6 +477,55 @@ views.jobphotos = async () => {
   view.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => { if (!confirm("Delete this photo from RankScope?")) return; await api(`/api/jobphotos/${b.dataset.del}`, { method: "DELETE" }); views.jobphotos(); });
 };
 
+// ---------- Link Building: local backlink outreach, sent by the owner one at a time, links checked weekly ----------
+views.outreach = async () => {
+  view.innerHTML = loading("Loading…");
+  let d; try { d = await api("/api/outreach"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  const L = { todo: ["Not contacted", ""], drafted: ["Draft ready", "warning"], sent: ["Sent", "informational"], followed_up: ["Followed up", "informational"],
+    replied: ["Replied", "commercial"], live: ["Link live ✓", "transactional"], declined: ["Declined", "error"], stop: ["Said stop", "error"] };
+  const c = d.counts, items = d.items, due = items.filter((x) => x.followup_now);
+  const card = (x) => {
+    const [lab, cls] = L[x.status] || [x.status, ""];
+    const how = x.contact_kind === "email" ? `✉ ${esc(x.contact)}` : x.contact && /^https?:/.test(x.contact) ? `<a href="${esc(x.contact)}" target="_blank" rel="noopener">Their form ↗</a>` : esc(x.contact || "");
+    return `<div class="card" style="padding:12px;margin-top:10px${["declined", "stop"].includes(x.status) ? ";opacity:.55" : ""}">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(x.name)}</b><span class="chip ${cls}">${lab}</span>${x.office ? `<span class="chip">${esc(x.office)}</span>` : ""}${x.followup_now ? '<span class="chip warning">Follow-up due</span>' : ""}
+        ${x.page_url ? `<a href="${esc(x.page_url)}" target="_blank" rel="noopener" style="font-size:12px">their page ↗</a>` : ""}</div>
+      ${x.why ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(x.why)}</div>` : ""}
+      <div style="font-size:12px;margin-top:4px">${how}${x.sent ? ` · sent ${ago(x.sent)}` : ""}${x.check_note ? ` · <span class="muted">${esc(x.check_note)}</span>` : ""}${x.link_url ? ` · <a href="${esc(x.link_url)}" target="_blank" rel="noopener">link ↗</a>` : ""}</div>
+      ${x.subject ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px">Email: <b>${esc(x.subject)}</b></summary><p style="white-space:pre-wrap;font-size:12px;margin:6px 0">${esc(x.body || "")}</p></details>` : ""}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        ${x.gmail_url && ["todo", "drafted"].includes(x.status) ? `<a class="btn small" href="${esc(x.gmail_url)}" target="_blank" rel="noopener">Open in Gmail ↗</a>` : ""}
+        ${x.body ? `<button class="btn secondary small" data-cp="${x.id}">Copy email</button>` : ""}
+        ${["todo", "drafted"].includes(x.status) ? `<button class="btn secondary small" data-st="${x.id}" data-v="sent">✓ I sent it</button>` : ""}
+        ${x.followup_now ? `${x.contact_kind === "email" ? `<a class="btn small" href="${esc(x.followup_url)}" target="_blank" rel="noopener">Follow-up in Gmail ↗</a>` : ""}<button class="btn secondary small" data-st="${x.id}" data-v="followed_up">✓ Followed up</button>` : ""}
+        ${["sent", "followed_up"].includes(x.status) ? `<button class="btn secondary small" data-st="${x.id}" data-v="replied">They replied</button>` : ""}
+        ${!["live", "stop", "declined"].includes(x.status) ? `<button class="btn secondary small" data-ck="${x.id}">Check for link</button><button class="btn secondary small" data-st="${x.id}" data-v="declined">Declined</button><button class="btn secondary small" data-st="${x.id}" data-v="stop" title="They asked not to be contacted">Said stop</button>` : ""}
+      </div></div>`;
+  };
+  view.innerHTML = `<div class="page-head"><h1>Link Building</h1><p class="muted">Local sites that could link to you: chambers, sponsors, news, community groups. Each one has a personal email ready. <b>Send them yourself, one or two a day, from your own mailbox</b> (that's what keeps them out of spam), then click <b>I sent it</b>. RankScope reminds you to follow up after ${5} days and checks every week whether your link went live.</p></div>
+    <div class="kpis">${[["Not contacted", c.todo + c.drafted], ["Waiting for reply", c.sent + c.followed_up], ["Replied", c.replied], ["Links live", c.live]].map(([l, n]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${n || 0}</div></div>`).join("")}</div>
+    ${due.length ? `<div class="card" style="border:2px solid var(--warn,#f59e0b);margin-bottom:14px"><h2 style="margin:0">⏰ Follow-up due (${due.length})</h2><p class="muted" style="font-size:12px;margin:4px 0 0">One short, polite follow-up. If they don't answer that, move on.</p>${due.map(card).join("")}</div>` : ""}
+    <div class="card"><div class="card-head"><h2>Targets (${items.length})</h2><div style="display:flex;gap:6px"><select id="obF"><option value="">All</option><option value="open">To contact</option><option value="wait">Waiting</option><option value="live">Live</option></select><button class="btn secondary small" id="obAdd">+ Add target</button></div></div>
+      <div id="obList">${items.map(card).join("") || '<p class="muted">No targets yet.</p>'}</div></div>`;
+  const wire = () => {
+    view.querySelectorAll("[data-cp]").forEach((b) => (b.onclick = () => { const x = items.find((i) => String(i.id) === b.dataset.cp); copyText(`Subject: ${x.subject}\n\n${x.body}`); }));
+    view.querySelectorAll("[data-st]").forEach((b) => (b.onclick = async () => { await api(`/api/outreach/${b.dataset.st}`, { method: "PATCH", body: { status: b.dataset.v } }); views.outreach(); }));
+    view.querySelectorAll("[data-ck]").forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = "Checking…"; try { const r = await api(`/api/outreach/${b.dataset.ck}/check`, { method: "POST" }); toast(r.note); views.outreach(); } catch (e) { toast(e.message, true); b.disabled = false; } }));
+  };
+  wire();
+  $("#obF").onchange = () => {
+    const f = $("#obF").value, keep = { open: ["todo", "drafted"], wait: ["sent", "followed_up", "replied"], live: ["live"] }[f];
+    $("#obList").innerHTML = items.filter((x) => !keep || keep.includes(x.status)).map(card).join("") || '<p class="muted">Nothing here.</p>';
+    wire();
+  };
+  $("#obAdd").onclick = async () => {
+    const name = prompt("Organization name:"); if (!name) return;
+    const page_url = prompt("Their page (where your link would go):", "https://") || "";
+    const contact = prompt("Their email, or the link to their contact form:") || "";
+    await api("/api/outreach", { method: "POST", body: [{ name, page_url, contact }] }); views.outreach();
+  };
+};
+
 // ---------- Website Leads: quote-form leads + the automatic reply 2 minutes later ----------
 views.leads = async () => {
   view.innerHTML = loading("Loading…");
