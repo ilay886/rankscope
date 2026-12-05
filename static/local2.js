@@ -646,6 +646,9 @@ views.listings = async () => {
       ${d.next.map((x) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border,#eee)"><span class="chip ${x.status === "fix" ? "error" : x.status === "todo" ? "" : x.status === "check" ? "informational" : "warning"}">${esc(x.label)}</span><b>${esc(x.directory)}</b><span class="chip">${esc(x.office)}</span><span class="muted" style="font-size:12px;flex:1;min-width:180px">${esc(x.why || "")}</span>
         ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(x.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add"} ↗</a><button class="btn small" data-o="${x.office_id}" data-d="${esc(x.directory)}">Update</button></div>`).join("")}</div>` : ""}
     <div id="lsEdit"></div>
+    <div class="card" style="margin-bottom:14px"><div class="card-head"><h2>🔑 Accounts &amp; dashboards</h2><label style="font-size:12px"><input type="checkbox" id="lsAll"> Show all directories</label></div>
+      <p class="muted" style="font-size:12px;margin:0 0 8px">One click opens each site's owner dashboard. Save which email the account uses and whether it's verified. <b>Never save passwords here</b>: keep them in your password manager.</p>
+      <div id="lsAcc"></div></div>
     <div class="card" style="overflow-x:auto"><div class="card-head"><h2>Directories × offices</h2><button class="btn secondary small" id="lsScan">Re-scan all offices</button></div>
       <p class="muted" style="font-size:12px;margin:0 0 8px">${Object.entries(COL).filter(([k]) => k !== "skip").map(([k, [col, sym]]) => `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${col};color:#fff;font-size:10px;text-align:center;vertical-align:middle">${sym}</span> ${esc(d.statuses[k])}`).join(" &nbsp; ")}</p>
       <table class="tbl" style="min-width:560px"><thead><tr><th>Directory</th>${d.offices.map((o) => `<th style="text-align:center;font-size:12px">${esc(o.city)}</th>`).join("")}</tr></thead><tbody>
@@ -664,6 +667,7 @@ views.listings = async () => {
       <label style="font-size:12px;display:block;margin-top:8px">Notes (login email, how it was verified, next step)<textarea id="lsNotes" rows="2" style="width:100%">${esc(x.notes || "")}</textarea></label>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn small" id="lsSave">Save</button>
         ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Open listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(dir.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add listing"} ↗</a>
+        <a class="btn secondary small" href="${esc(dir.dash_url)}" target="_blank" rel="noopener">Open dashboard ↗</a>${d.accounts[dn] && d.accounts[dn].email ? `<span class="muted" style="font-size:12px;align-self:center">login: ${esc(d.accounts[dn].email)}${d.accounts[dn].verified ? " ✓ verified" : ""}</span>` : ""}
         <button class="btn secondary small" id="lsCopy">Copy ${esc(o.city)} details</button></div></div>`;
     $("#lsEdit").scrollIntoView({ behavior: "smooth", block: "start" });
     $("#lsX").onclick = () => { $("#lsEdit").innerHTML = ""; };
@@ -675,6 +679,23 @@ views.listings = async () => {
       try { await api(`/api/listings/${oid}`, { method: "POST", body: { directory: dn, status: $("#lsSt").value, url: $("#lsUrl").value.trim(), issue: $("#lsIss").value.trim(), notes: $("#lsNotes").value.trim() } });
         toast("Saved"); views.listings(); } catch (e) { toast(e.message, true); } };
   };
+  const accRows = (all) => {
+    const used = (dn) => d.offices.some((o) => !["todo", "skip"].includes(d.cells[o.id][dn].status)) || d.accounts[dn];
+    const list = d.dirs.filter((x) => all || used(x.name));
+    $("#lsAcc").innerHTML = list.length ? `<table class="tbl"><thead><tr><th>Directory</th><th>Dashboard</th><th>Login email</th><th>Verified</th><th>Notes</th><th></th></tr></thead><tbody>${list.map((x) => { const a = d.accounts[x.name] || {};
+      return `<tr><td><b>${esc(x.name)}</b><div class="muted" style="font-size:11px">${d.offices.filter((o) => d.cells[o.id][x.name].status === "live").length}/${d.offices.length} offices live</div></td>
+        <td><a class="btn small" href="${esc(x.dash_url)}" target="_blank" rel="noopener">Open dashboard ↗</a></td>
+        <td><input data-ae="${esc(x.name)}" value="${esc(a.email || "")}" placeholder="login email" style="min-width:180px"></td>
+        <td style="text-align:center"><input type="checkbox" data-av="${esc(x.name)}"${a.verified ? " checked" : ""}></td>
+        <td><input data-an="${esc(x.name)}" value="${esc(a.notes || "")}" placeholder="e.g. verified by email Dec 5" style="min-width:160px"></td>
+        <td><button class="btn secondary small" data-as="${esc(x.name)}">Save</button></td></tr>`; }).join("")}</tbody></table>`
+      : '<p class="muted" style="font-size:13px">No accounts yet. Tick "Show all directories" to add one.</p>';
+    view.querySelectorAll("[data-as]").forEach((b) => (b.onclick = async () => { const n = b.dataset.as, q = (k) => view.querySelector(`[data-${k}="${CSS.escape(n)}"]`);
+      try { await api("/api/listings/account", { method: "POST", body: { directory: n, email: q("ae").value.trim(), verified: q("av").checked, notes: q("an").value.trim() } });
+        d.accounts[n] = { email: q("ae").value.trim(), verified: q("av").checked, notes: q("an").value.trim() }; toast("Saved"); } catch (e) { toast(e.message, true); } }));
+  };
+  accRows(false);
+  $("#lsAll").onchange = () => accRows($("#lsAll").checked);
   view.querySelectorAll("[data-o][data-d]").forEach((b) => (b.onclick = () => edit(b.dataset.o, b.dataset.d)));
   $("#lsScan").onclick = async () => {
     if (!confirm("Re-scan every office? This takes a minute or two.")) return;

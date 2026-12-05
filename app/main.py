@@ -1654,6 +1654,22 @@ def listings_board(user=User):
     return listings.board(user["id"])
 
 
+class ListingAccountIn(BaseModel):
+    directory: str = Field(max_length=100)
+    email: str | None = Field(default=None, max_length=200)
+    verified: bool | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+@app.post("/api/listings/account")
+def listings_account(body: ListingAccountIn, user=User):
+    try:
+        listings.save_account(user["id"], body.directory, body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True}
+
+
 @app.post("/api/listings/{bid}")
 def listings_save(bid: int, body: ListingIn, user=User):
     try:
