@@ -86,9 +86,11 @@ def _digits(s) -> str:
 
 
 def _brand(title: str) -> str:
-    """The distinctive start of the business name, e.g. 'ecogreen' for 'EcoGreen Roofing And Exteriors'."""
-    n = _norm(title)
-    return n[:max(6, min(12, len(n)))] if n else ""
+    """The distinctive start of the business name: its first two words, e.g. 'ecogreenroofing' for
+    'EcoGreen Roofing And Exteriors', so a different company like 'Eco Green Roof Clean' doesn't match."""
+    words = [w for w in re.split(r"\s+", title or "") if _norm(w)]
+    n = _norm(" ".join(words[:2])) if len(words) >= 2 else _norm(title)
+    return n if len(n) >= 6 else _norm(title)[:12]
 
 
 def _on(domain: str, d: str) -> bool:
@@ -169,10 +171,12 @@ def check_one(b: dict, entry: tuple, loc: int) -> dict:
     brand = _brand(b["title"])
     try:
         res = _search(f'site:{d} "{b["title"]}"', loc)
-        hits = [r for r in res if _on(r.get("domain"), d) and brand in _norm(r.get("title", "") + r.get("url", "") + r.get("snippet", ""))]
+        def keep(rs):
+            return [r for r in rs if _on(r.get("domain"), d) and _looks_like_listing(r.get("url", ""))
+                    and brand in _norm(r.get("title", "") + r.get("url", "") + r.get("snippet", ""))]
+        hits = keep(res)
         if not hits and _city(b):
-            res = _search(f'site:{d} {b["title"]} {_city(b)}', loc)
-            hits = [r for r in res if _on(r.get("domain"), d) and brand in _norm(r.get("title", "") + r.get("url", "") + r.get("snippet", ""))]
+            hits = keep(_search(f'site:{d} {b["title"]} {_city(b)}', loc))
     except (dfs.DFSError, freeweb.FreeError) as e:
         row.update(status="error", note=f"Search failed: {e}")
         return row
@@ -219,7 +223,11 @@ def check_one(b: dict, entry: tuple, loc: int) -> dict:
 
 
 def _looks_like_listing(url: str) -> bool:
-    return not re.search(r"/(search|find|category|categories|c|list|top|best)[/?]|[?&](q|find_desc|search)=", url, re.I)
+    """A page about one business, not a search, category or redirect page."""
+    if re.search(r"^https?://(www\.)?google\.[a-z.]+/(goto|url)\b", url or "", re.I):
+        return False
+    return not re.search(r"/(search|find|category|categories|c|list|top|best)[/?]|[?&](q|find_desc|search|page)=|/posts/|"
+                         r"/[a-z-]*(contractors|roofers|roofing)/?(\?|$)", url or "", re.I)
 
 
 def scan(b: dict) -> dict:
