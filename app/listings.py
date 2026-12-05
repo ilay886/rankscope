@@ -11,6 +11,7 @@ STATUSES = {
     "code": "Waiting for code",
     "submitted": "Submitted",
     "fix": "Wrong details",
+    "check": "Found, check details",
     "live": "Live & correct",
     "done": "Live & correct",
     "skip": "Not needed",
@@ -46,7 +47,7 @@ def _from_scan(row: dict | None) -> tuple[str, str]:
     if st == "wrong":
         return "fix", row.get("note") or "Details don't match"
     if st == "unverified":
-        return "fix", row.get("note") or "Listed, check the details"
+        return "check", row.get("note") or "Listed, check the details"
     if st == "manual":
         return "todo", "Check by hand"
     if st == "error":
@@ -58,7 +59,7 @@ def board(uid: int) -> dict:
     ensure()
     offices = _offices(uid)
     dirs = [{"name": n, "domain": d, "group": g, "add_url": u} for n, d, g, u, _r in citations.US]
-    cells, counts, nxt = {}, {k: 0 for k in ("live", "fix", "progress", "todo", "skip")}, []
+    cells, counts, nxt = {}, {k: 0 for k in ("live", "fix", "check", "progress", "todo", "skip")}, []
     for b in offices:
         scan = {r["directory"]: r for r in (local.snapshot(b["id"], "citations") or {}).get("rows", [])}
         mine = {r["directory"]: r for r in db.query("SELECT * FROM listing_status WHERE business_id=?", (b["id"],))}
@@ -75,10 +76,10 @@ def board(uid: int) -> dict:
             row[d["name"]] = c
             bucket = "progress" if st in ("working", "code", "submitted") else st
             counts[bucket] = counts.get(bucket, 0) + 1
-            if st in ("fix", "todo", "working", "code") and d["name"] in PRIORITY:
+            if st in ("fix", "check", "todo", "working", "code") and d["name"] in PRIORITY:
                 nxt.append({"office_id": b["id"], "office": _city(b), "directory": d["name"], "status": st,
                             "label": c["label"], "why": c["issue"] or why, "add_url": d["add_url"], "url": c["url"],
-                            "rank": (0 if st == "fix" else 1 if st in ("working", "code") else 2, PRIORITY.index(d["name"]))})
+                            "rank": ({"fix": 0, "working": 1, "code": 1, "check": 2}.get(st, 3), PRIORITY.index(d["name"]))})
         cells[b["id"]] = row
     nxt.sort(key=lambda x: x["rank"])
     return {"offices": [{"id": b["id"], "city": _city(b), "phone": b.get("phone"), "address": b.get("address"),
