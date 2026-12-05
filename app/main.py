@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -1639,6 +1639,28 @@ async def outreach_check(oid: int, user=User):
         return await _run(outreach.check, user["id"], oid)
     except ValueError as e:
         raise HTTPException(404, str(e)) from e
+
+
+class ListingIn(BaseModel):
+    directory: str = Field(max_length=100)
+    status: str | None = None
+    url: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=2000)
+    issue: str | None = Field(default=None, max_length=500)
+
+
+@app.get("/api/listings")
+def listings_board(user=User):
+    return listings.board(user["id"])
+
+
+@app.post("/api/listings/{bid}")
+def listings_save(bid: int, body: ListingIn, user=User):
+    try:
+        listings.save(user["id"], bid, body.directory, body.model_dump())
+    except (ValueError, LookupError) as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True}
 
 
 @app.get("/api/jobphotos")

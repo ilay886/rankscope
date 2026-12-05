@@ -631,3 +631,55 @@ views.gbpposts = async () => {
     { key: "status", label: "Status", render: (x) => (ST[x.status] || esc(x.status)) + (x.error ? `<div class="muted" style="font-size:11px">${esc(x.error.slice(0, 160))}</div>` : "") },
   ] });
 };
+
+// ---- All listings: every directory × every office, with a status you can act on ----
+views.listings = async () => {
+  view.innerHTML = loading("Loading your listings…");
+  let d; try { d = await api("/api/listings"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  const COL = { live: ["#16a34a", "✓"], fix: ["#dc2626", "!"], working: ["#f59e0b", "…"], code: ["#f59e0b", "#"], submitted: ["#3b82f6", "↗"], todo: ["#9ca3af", "+"], skip: ["#e5e7eb", "–"] };
+  const c = d.counts, groups = [...new Set(d.dirs.map((x) => x.group))];
+  const chip = (oid, dn) => { const x = d.cells[oid][dn], [col, sym] = COL[x.status] || COL.todo;
+    return `<button class="lchip" data-o="${oid}" data-d="${esc(dn)}" title="${esc(x.label + (x.issue ? " · " + x.issue : x.set_by_you ? "" : " · " + x.scan))}" style="width:30px;height:26px;border:0;border-radius:6px;background:${col};color:${x.status === "skip" ? "#6b7280" : "#fff"};font-weight:700;cursor:pointer">${sym}</button>`; };
+  view.innerHTML = `<div class="page-head"><h1>All listings</h1><p class="muted">Every directory for every office in one place. Each listing should show the <b>same name, address and phone</b> as your Google profile and link to your website: that's what Google, Bing and AI search check. Click a square to update it. Your statuses always win over the automatic scan.</p></div>
+    <div class="kpis">${[["Live & correct", c.live], ["Wrong details", c.fix], ["In progress", c.progress], ["To do", c.todo]].map(([l, n]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${n || 0}</div></div>`).join("")}</div>
+    ${d.next.length ? `<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 6px">👉 Do next</h2><p class="muted" style="font-size:12px;margin:0 0 8px">Wrong details first (they send customers to the wrong place), then the most important directories.</p>
+      ${d.next.map((x) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border,#eee)"><span class="chip ${x.status === "fix" ? "error" : x.status === "todo" ? "" : "warning"}">${esc(x.label)}</span><b>${esc(x.directory)}</b><span class="chip">${esc(x.office)}</span><span class="muted" style="font-size:12px;flex:1;min-width:180px">${esc(x.why || "")}</span>
+        ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(x.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add"} ↗</a><button class="btn small" data-o="${x.office_id}" data-d="${esc(x.directory)}">Update</button></div>`).join("")}</div>` : ""}
+    <div id="lsEdit"></div>
+    <div class="card" style="overflow-x:auto"><div class="card-head"><h2>Directories × offices</h2><button class="btn secondary small" id="lsScan">Re-scan all offices</button></div>
+      <p class="muted" style="font-size:12px;margin:0 0 8px">${Object.entries(COL).filter(([k]) => k !== "skip").map(([k, [col, sym]]) => `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${col};color:#fff;font-size:10px;text-align:center;vertical-align:middle">${sym}</span> ${esc(d.statuses[k])}`).join(" &nbsp; ")}</p>
+      <table class="tbl" style="min-width:560px"><thead><tr><th>Directory</th>${d.offices.map((o) => `<th style="text-align:center;font-size:12px">${esc(o.city)}</th>`).join("")}</tr></thead><tbody>
+      ${groups.map((g) => `<tr><td colspan="${d.offices.length + 1}" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding-top:12px">${esc(g)}</td></tr>` +
+        d.dirs.filter((x) => x.group === g).map((x) => `<tr><td><a href="${esc(x.add_url)}" target="_blank" rel="noopener">${esc(x.name)}</a></td>${d.offices.map((o) => `<td style="text-align:center">${chip(o.id, x.name)}</td>`).join("")}</tr>`).join("")).join("")}
+      </tbody></table>
+      <p class="muted" style="font-size:12px">Last scans: ${d.offices.map((o) => `${esc(o.city)} ${o.scanned ? ago(o.scanned) : "never"}`).join(" · ")}. A scan uses about 35 searches per office.</p></div>`;
+  const edit = async (oid, dn) => {
+    const o = d.offices.find((x) => String(x.id) === String(oid)), x = d.cells[oid][dn], dir = d.dirs.find((z) => z.name === dn);
+    $("#lsEdit").innerHTML = `<div class="card" style="border:2px solid var(--accent,#1a73e8);margin-bottom:14px"><div class="card-head"><h2>${esc(dn)} · ${esc(o.city)}</h2><button class="btn secondary small" id="lsX">Close</button></div>
+      <p class="muted" style="font-size:12px;margin:0 0 8px">Automatic scan: ${esc(x.scan)}</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">
+        <label style="font-size:12px">Status<select id="lsSt">${Object.entries(d.statuses).map(([k, v]) => `<option value="${k}"${k === x.status ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+        <label style="font-size:12px">Listing address<input id="lsUrl" value="${esc(x.url || "")}" placeholder="https://…"></label>
+        <label style="font-size:12px">What's wrong<input id="lsIss" value="${esc(x.issue || "")}" placeholder="e.g. wrong phone, no website link"></label></div>
+      <label style="font-size:12px;display:block;margin-top:8px">Notes (login email, how it was verified, next step)<textarea id="lsNotes" rows="2" style="width:100%">${esc(x.notes || "")}</textarea></label>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn small" id="lsSave">Save</button>
+        ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Open listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(dir.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add listing"} ↗</a>
+        <button class="btn secondary small" id="lsCopy">Copy ${esc(o.city)} details</button></div></div>`;
+    $("#lsEdit").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("#lsX").onclick = () => { $("#lsEdit").innerHTML = ""; };
+    $("#lsCopy").onclick = async () => {
+      try { const p = await api(`/api/local/businesses/${oid}/citation-pack`);
+        copyText([p.name, [p.street, p.street2].filter(Boolean).join(", "), `${p.city}, ${p.state} ${p.zip}`, p.phone, p.website, p.email, p.category, p.hours_text ? "Hours: " + p.hours_text : "", p.description_short].filter(Boolean).join("\n"));
+      } catch (e) { toast(e.message, true); } };
+    $("#lsSave").onclick = async () => {
+      try { await api(`/api/listings/${oid}`, { method: "POST", body: { directory: dn, status: $("#lsSt").value, url: $("#lsUrl").value.trim(), issue: $("#lsIss").value.trim(), notes: $("#lsNotes").value.trim() } });
+        toast("Saved"); views.listings(); } catch (e) { toast(e.message, true); } };
+  };
+  view.querySelectorAll("[data-o][data-d]").forEach((b) => (b.onclick = () => edit(b.dataset.o, b.dataset.d)));
+  $("#lsScan").onclick = async () => {
+    if (!confirm("Re-scan every office? This takes a minute or two.")) return;
+    const btn = $("#lsScan"); btn.disabled = true;
+    for (const o of d.offices) { btn.textContent = `Scanning ${o.city}…`; try { await api(`/api/local/businesses/${o.id}/citations?refresh=1`); } catch (e) { toast(`${o.city}: ${e.message}`, true); } }
+    views.listings();
+  };
+};
