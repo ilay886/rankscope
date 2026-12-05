@@ -227,7 +227,7 @@ def _looks_like_listing(url: str) -> bool:
     if re.search(r"^https?://(www\.)?google\.[a-z.]+/(goto|url)\b", url or "", re.I):
         return False
     return not re.search(r"/(search|find|category|categories|c|list|top|best)[/?]|[?&](q|find_desc|search|page)=|/posts/|"
-                         r"/[a-z-]*(contractors|roofers|roofing)/?(\?|$)", url or "", re.I)
+                         r"/([a-z]+-)+(contractors|companies|roofers)/?(\?|$)|/roofers/?(\?|$)", url or "", re.I)
 
 
 def scan(b: dict) -> dict:
