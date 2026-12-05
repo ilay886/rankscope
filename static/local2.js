@@ -646,6 +646,9 @@ views.listings = async () => {
       ${d.next.map((x) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border,#eee)"><span class="chip ${x.status === "fix" ? "error" : x.status === "todo" ? "" : x.status === "check" ? "informational" : "warning"}">${esc(x.label)}</span><b>${esc(x.directory)}</b><span class="chip">${esc(x.office)}</span><span class="muted" style="font-size:12px;flex:1;min-width:180px">${esc(x.why || "")}</span>
         ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(x.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add"} ↗</a><button class="btn small" data-o="${x.office_id}" data-d="${esc(x.directory)}">Update</button></div>`).join("")}</div>` : ""}
     <div id="lsEdit"></div>
+    <div class="card" style="margin-bottom:6px;padding-bottom:6px"><div class="card-head" style="margin:0"><h2 style="margin:0">🧱 Citation builder</h2><div style="display:flex;gap:6px;flex-wrap:wrap">${d.offices.map((o, i) => `<button class="btn ${i ? "secondary " : ""}small" data-cb="${o.id}">${esc(o.city)}</button>`).join("")}</div></div>
+      <p class="muted" style="font-size:12px;margin:4px 0 0">Pick an office: copy its exact details, or drag its <b>⚡ Fill</b> button to your bookmarks bar once and click it on any directory's sign-up form to type everything in.</p></div>
+    <div id="lsCB" style="margin-bottom:14px"></div>
     <div class="card" style="margin-bottom:14px"><div class="card-head"><h2>🔑 Accounts &amp; dashboards</h2><label style="font-size:12px"><input type="checkbox" id="lsAll"> Show all directories</label></div>
       <p class="muted" style="font-size:12px;margin:0 0 8px">One click opens each site's owner dashboard. Save which email the account uses and whether it's verified. <b>Never save passwords here</b>: keep them in your password manager.</p>
       <div id="lsAcc"></div></div>
@@ -668,9 +671,10 @@ views.listings = async () => {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn small" id="lsSave">Save</button>
         ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Open listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(dir.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add listing"} ↗</a>
         <a class="btn secondary small" href="${esc(dir.dash_url)}" target="_blank" rel="noopener">Open dashboard ↗</a>${d.accounts[dn] && d.accounts[dn].email ? `<span class="muted" style="font-size:12px;align-self:center">login: ${esc(d.accounts[dn].email)}${d.accounts[dn].verified ? " ✓ verified" : ""}</span>` : ""}
-        <button class="btn secondary small" id="lsCopy">Copy ${esc(o.city)} details</button></div></div>`;
+        <button class="btn secondary small" id="lsCopy">Copy ${esc(o.city)} details</button><button class="btn secondary small" id="lsCB2">⚡ ${esc(o.city)} fill button</button></div></div>`;
     $("#lsEdit").scrollIntoView({ behavior: "smooth", block: "start" });
     $("#lsX").onclick = () => { $("#lsEdit").innerHTML = ""; };
+    $("#lsCB2").onclick = () => { cbShow(oid); $("#lsCB").scrollIntoView({ behavior: "smooth", block: "start" }); };
     $("#lsCopy").onclick = async () => {
       try { const p = await api(`/api/local/businesses/${oid}/citation-pack`);
         copyText([p.name, [p.street, p.street2].filter(Boolean).join(", "), `${p.city}, ${p.state} ${p.zip}`, p.phone, p.website, p.email, p.category, p.hours_text ? "Hours: " + p.hours_text : "", p.description_short].filter(Boolean).join("\n"));
@@ -695,6 +699,9 @@ views.listings = async () => {
         d.accounts[n] = { email: q("ae").value.trim(), verified: q("av").checked, notes: q("an").value.trim() }; toast("Saved"); } catch (e) { toast(e.message, true); } }));
   };
   accRows(false);
+  const cbShow = (oid) => { view.querySelectorAll("[data-cb]").forEach((b) => b.classList.toggle("secondary", b.dataset.cb !== String(oid))); citeBuilder({ id: oid }, $("#lsCB")); };
+  view.querySelectorAll("[data-cb]").forEach((b) => (b.onclick = () => cbShow(b.dataset.cb)));
+  if (d.offices.length) cbShow(d.offices[0].id);
   $("#lsAll").onchange = () => accRows($("#lsAll").checked);
   view.querySelectorAll("[data-o][data-d]").forEach((b) => (b.onclick = () => edit(b.dataset.o, b.dataset.d)));
   $("#lsScan").onclick = async () => {
