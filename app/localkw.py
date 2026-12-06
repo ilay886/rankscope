@@ -141,7 +141,8 @@ def find(services: list[str], towns: list[str], near_me: bool = True) -> dict:
 
 # ---- Keyword database: everything Google knows people search for this kind of business --------------------------
 STOP = {"near", "me", "my", "in", "for", "the", "a", "and", "of", "to", "company", "companies", "contractor", "contractors",
-        "service", "services", "best", "local", "cost", "price"}
+        "service", "services", "best", "local", "cost", "price", "repair", "repairs", "replacement", "replace", "installation",
+        "install", "installer", "flat", "new"}
 BRANDS = re.compile(r"\b(home depot|lowes|lowe's|gaf|owens corning|certainteed|tamko|atlas|iko|andersen|pella|renewal by andersen|"
                     r"james hardie|leaffilter|leaf filter|gutterglove|amazon|youtube|reddit)\b")
 
