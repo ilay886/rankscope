@@ -137,3 +137,100 @@ def find(services: list[str], towns: list[str], near_me: bool = True) -> dict:
         totals[r["service"]] = totals.get(r["service"], 0) + (r["volume"] or 0)
     return {"items": items, "services": sorted(({"service": k, "volume": v} for k, v in totals.items()), key=lambda x: -x["volume"]),
             "notes": notes, "checked": {"services": len(services), "towns": len(towns_p), "keywords": sum(len(j[2]) for j in jobs)}}
+
+
+# ---- Keyword database: everything Google knows people search for this kind of business --------------------------
+STOP = {"near", "me", "my", "in", "for", "the", "a", "and", "of", "to", "company", "companies", "contractor", "contractors",
+        "service", "services", "best", "local", "cost", "price"}
+BRANDS = re.compile(r"\b(home depot|lowes|lowe's|gaf|owens corning|certainteed|tamko|atlas|iko|andersen|pella|renewal by andersen|"
+                    r"james hardie|leaffilter|leaf filter|gutterglove|amazon|youtube|reddit)\b")
+
+
+def _roots(services: list[str]) -> list[str]:
+    out = []
+    for s in services:
+        for w in re.findall(r"[a-z]+", s.lower()):
+            if w not in STOP and len(w) > 3:
+                out.append(w[:5])  # roof, roofi(ng), sidin(g), gutte(r), windo(w)
+    return sorted(set(out))
+
+
+def _kind(kw: str, town_names: list[str]) -> tuple[str, str | None]:
+    k = kw.lower()
+    town = next((t for t in town_names if re.search(r"\b" + re.escape(t) + r"\b", k)), None)
+    if "near me" in k or "nearby" in k or "close to me" in k:
+        return "near me", town
+    if town:
+        return "town name", town
+    if BRANDS.search(k):
+        return "brand", None
+    if re.search(r"\b(cost|price|prices|pricing|how much|estimate|quote|calculator|per square|financing)\b", k):
+        return "cost & price", None
+    if re.search(r"^(how|what|why|when|can|do|does|is|are|should|which)\b|\?", k):
+        return "question", None
+    if re.search(r"\b(emergency|leak|leaking|storm|hail|wind|damage|tarp|insurance|claim)\b", k):
+        return "urgent / damage", None
+    if re.search(r"\b(repair|fix|patch)\b", k):
+        return "repair", None
+    if re.search(r"\b(replacement|replace|install|installation|new)\b", k):
+        return "install / replace", None
+    return "general", None
+
+
+def database(services: list[str], towns: list[str], domains: list[str], location: int = 2840) -> dict:
+    """Google's keyword ideas for every service, plus the keywords your site and your competitors already show up for,
+    filtered to your trade and sorted into categories (service, search type, town)."""
+    services = [s for s in dict.fromkeys(_clean(s) for s in services) if s][:15]
+    if not services:
+        raise ValueError("Add at least one service.")
+    roots = _roots(services)
+    town_names = [t["town"].lower() for t in (parse_town(x) for x in towns) if t]
+    rows: dict[str, dict] = {}
+    notes: list[str] = []
+
+    def seed(sv):
+        try:
+            return ("Google ideas", sv, dfs.keyword_ideas(sv, location, None, 400))
+        except dfs.DFSError as e:
+            return ("Google ideas", sv, e)
+
+    def site(dm):
+        try:
+            return ("your site" if dm == domains[0] else "competitor", dm, dfs.ranked_keywords(dm, location, None, 500))
+        except dfs.DFSError as e:
+            return ("site", dm, e)
+    with ThreadPoolExecutor(4) as ex:
+        results = list(ex.map(seed, services)) + list(ex.map(site, [d for d in domains if d][:6]))
+    for src, what, items in results:
+        if isinstance(items, Exception):
+            msg = str(items)
+            if any(w in msg.lower() for w in ("limit", "balance", "funds", "login")):
+                raise items
+            notes.append(f"{what}: {msg[:100]}")
+            continue
+        for it in items:
+            kw = (it.get("keyword") or "").lower().strip()
+            if not kw or not it.get("volume") or not any(r in kw for r in roots):
+                continue
+            svc = next((s for s in services if all(w[:5] in kw for w in re.findall(r"[a-z]+", s) if w not in STOP and len(w) > 3)), None) \
+                or next((s for s in services if any(w[:5] in kw for w in re.findall(r"[a-z]+", s) if w not in STOP and len(w) > 3)), "other")
+            kind, town = _kind(kw, town_names)
+            cur = rows.get(kw)
+            src_label = src if src != "competitor" else f"competitor: {what}"
+            if cur:
+                if src_label not in cur["source"]:
+                    cur["source"] += ", " + src_label
+                if it.get("position") and src == "your site":
+                    cur["your_position"] = it["position"]
+                continue
+            rows[kw] = {"keyword": kw, "service": svc, "type": kind, "town": town.title() if town else "", "volume": it.get("volume"),
+                        "cpc": it.get("cpc"), "competition": it.get("competition"), "kd": it.get("kd"), "intent": it.get("intent"),
+                        "source": src_label, "your_position": it.get("position") if src == "your site" else None}
+    items = sorted(rows.values(), key=lambda r: -(r["volume"] or 0))[:3000]
+    cats: dict[str, dict] = {}
+    for r in items:
+        c = cats.setdefault(r["service"], {"service": r["service"], "keywords": 0, "volume": 0})
+        c["keywords"] += 1
+        c["volume"] += r["volume"] or 0
+    return {"items": items, "categories": sorted(cats.values(), key=lambda x: -x["volume"]), "notes": notes,
+            "sources": {"services": len(services), "sites": len([d for d in domains if d][:6])}}

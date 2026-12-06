@@ -296,8 +296,35 @@ views.localkw = async (p) => {
       <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="lkN" checked style="width:auto"> Also check "near me" and plain searches made from inside each town (these trigger the Google Maps results)</label>
       <div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="btn" id="lkGo">Find keywords</button>
         <span class="muted" style="font-size:12px" id="lkCost"></span></div></div>
+    <div class="card section"><div class="card-head"><h2>🌐 Full keyword database from Google</h2></div>
+      <p class="muted" style="margin-top:0;font-size:13px">Every search Google knows for your kind of business: Google's keyword ideas for each service above, plus the keywords your website and your competitors already show up for. Sorted into categories by service, search type (near me, town name, cost, urgent, questions…) and town. Click any cell in the table to show only that category; click a column title to sort.</p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="lkDbP" style="width:auto">${projects.items.map((x) => `<option value="${x.id}">${esc(x.name)} (${esc(x.domain)})</option>`).join("")}</select>
+        <button class="btn" id="lkDb">Build database</button><span class="muted" style="font-size:12px">About $0.20–$0.60 from DataForSEO; cached for a week.</span></div>
+      <div id="lkDbOut"></div></div>
     <div id="lkOut"></div>`;
   const lines = (id) => $(id).value.split("\n").map((x) => x.trim()).filter(Boolean);
+  $("#lkDb").onclick = async () => {
+    const b = $("#lkDb"); b.disabled = true;
+    $("#lkDbOut").innerHTML = loading("Collecting Google's keywords for your services, your site and your competitors… (30–90 seconds)");
+    try {
+      const r = await api("/api/localkw/database", { method: "POST", body: { services: lines("#lkS"), towns: lines("#lkT"), project_id: Number($("#lkDbP").value) || null } });
+      const top = r.categories[0]?.volume || 1, total = r.items.reduce((a, x) => a + (x.volume || 0), 0);
+      $("#lkDbOut").innerHTML = `${r.notes.length ? `<div class="vol-note" style="font-size:12px;margin:10px 0">${r.notes.map(esc).join("<br>")}</div>` : ""}
+        <div class="kpis section">${kpi("Keywords found", num(r.items.length), "with monthly searches")}${kpi("Monthly searches", num(total), "US, all together")}${kpi("Categories", r.categories.length, "by service")}</div>
+        <h3>By service</h3>${r.categories.map((c) => `<div style="display:flex;gap:10px;align-items:center;margin:5px 0"><span style="width:190px">${esc(c.service)} <span class="muted" style="font-size:11px">(${c.keywords})</span></span>
+          <div style="flex:1;background:var(--line,#eee);border-radius:4px;height:10px"><div style="width:${Math.max(2, Math.round(100 * c.volume / top))}%;background:var(--accent,#f97316);height:10px;border-radius:4px"></div></div><b style="width:80px;text-align:right">${num(c.volume)}</b></div>`).join("")}
+        <div id="lkDbT" class="section"></div>`;
+      makeTable($("#lkDbT"), { csv: "keyword-database", pageSize: 100, rows: r.items, columns: [
+        { key: "keyword", label: "Keyword", render: (x) => `<b>${esc(x.keyword)}</b>` },
+        { key: "service", label: "Service" }, { key: "type", label: "Type" }, { key: "town", label: "Town" },
+        { key: "volume", label: "Searches/mo", num: true, render: (x) => num(x.volume) },
+        { key: "cpc", label: "CPC", num: true, render: (x) => (x.cpc != null ? "$" + Number(x.cpc).toFixed(2) : "–") },
+        { key: "kd", label: "Difficulty", num: true, render: (x) => x.kd ?? "–" },
+        { key: "your_position", label: "Your rank", num: true, render: (x) => x.your_position ?? "–" },
+        { key: "source", label: "Found in" }] });
+    } catch (e) { $("#lkDbOut").innerHTML = errorBox(e); }
+    b.disabled = false;
+  };
   const cost = () => { const s = lines("#lkS").length, t = lines("#lkT").length; $("#lkCost").textContent = `${s} services × ${t} towns · about $${(0.09 * (1 + t)).toFixed(2)} from your DataForSEO balance (cached 30 days — re-running is free)`; };
   $("#lkS").oninput = $("#lkT").oninput = cost; cost();
   $("#lkGo").onclick = async () => {

@@ -101,9 +101,11 @@ const errorBox = (e) => ((e && e.message === "__stale__") ? "" : `<div class="er
 
 // ---------- table component ----------
 function makeTable(el, { columns, rows, pageSize = 50, csv = "export", selectable = false, empty = "No data" }) {
-  const st = { sort: null, dir: -1, page: 0, rows, selected: new Set() };
+  const st = { sort: null, dir: -1, page: 0, rows, selected: new Set(), filters: {} };
+  const raw = (r, c) => { const v = r[c.key]; return v == null ? "" : typeof v === "object" ? "" : String(v); };
   function render() {
     let data = st.rows.slice();
+    for (const [k, v] of Object.entries(st.filters)) { const c = columns.find((x) => x.key === k); data = data.filter((r) => raw(r, c) === v); }
     if (st.sort) {
       const c = columns.find((c) => c.key === st.sort);
       const get = c.value || ((r) => r[c.key]);
@@ -124,7 +126,8 @@ function makeTable(el, { columns, rows, pageSize = 50, csv = "export", selectabl
       ? slice.map((r, i) => `<tr>${selectable ? `<td><input type="checkbox" data-i="${st.rows.indexOf(r)}" ${st.selected.has(st.rows.indexOf(r)) ? "checked" : ""}></td>` : ""}${columns
           .map((c) => `<td class="${c.num ? "num" : ""} ${c.cls || ""}">${c.render ? c.render(r) : esc(r[c.key])}</td>`).join("")}</tr>`).join("")
       : `<tr><td colspan="${columns.length + (selectable ? 1 : 0)}" class="empty">${esc(empty)}</td></tr>`;
-    el.innerHTML = `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>
+    const fl = Object.entries(st.filters);
+    el.innerHTML = `${fl.length ? `<div class="tbl-filters" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px">${fl.map(([k, v]) => `<span class="chip" style="cursor:pointer" data-unf="${esc(k)}">${esc(columns.find((c) => c.key === k).label)}: <b>${esc(v)}</b> ✕</span>`).join("")}<button class="link-btn" data-unf="*" style="font-size:12px">Clear all</button></div>` : ""}<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>
       <div class="tbl-foot"><span>${num(data.length)} rows${selectable && st.selected.size ? ` · ${st.selected.size} selected` : ""}</span>
       <span>${pages > 1 ? `<button class="btn secondary small" data-p="-1" ${st.page === 0 ? "disabled" : ""}>‹</button> ${st.page + 1} / ${pages} <button class="btn secondary small" data-p="1" ${st.page >= pages - 1 ? "disabled" : ""}>›</button> &nbsp;` : ""}
       <button class="btn secondary small" data-csv>Export CSV</button></span></div>`;
@@ -134,6 +137,16 @@ function makeTable(el, { columns, rows, pageSize = 50, csv = "export", selectabl
       render();
     }));
     el.querySelectorAll("[data-p]").forEach((b) => (b.onclick = () => { st.page += Number(b.dataset.p); render(); }));
+    el.querySelectorAll("[data-unf]").forEach((b) => (b.onclick = () => { if (b.dataset.unf === "*") st.filters = {}; else delete st.filters[b.dataset.unf]; st.page = 0; render(); }));
+    // Click any text cell to show only rows with the same value (sort by clicking a column header)
+    el.querySelectorAll("tbody tr").forEach((tr, ri) => tr.querySelectorAll("td").forEach((td, ci) => {
+      const c = columns[ci - (selectable ? 1 : 0)];
+      if (!c || c.num || c.nofilter) return;
+      const r = slice[ri]; if (!r) return;
+      const v = raw(r, c); if (!v || v.length > 60) return;
+      td.style.cursor = "pointer"; td.title = `Show only “${v}”`;
+      td.addEventListener("click", (e) => { if (e.target.closest("a,button,input,select,textarea")) return; st.filters[c.key] = v; st.page = 0; render(); });
+    }));
     el.querySelector("[data-csv]").onclick = () => exportCsv(csv, columns, data);
     el.querySelectorAll("input[data-i]").forEach((cb) => (cb.onchange = () => { const i = Number(cb.dataset.i); cb.checked ? st.selected.add(i) : st.selected.delete(i); render(); }));
     const all = el.querySelector("input[data-all]");

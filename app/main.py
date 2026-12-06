@@ -1454,6 +1454,28 @@ class LocalKwIn(BaseModel):
     near_me: bool = True
 
 
+class LocalKwDbIn(BaseModel):
+    services: list[str] = Field(max_length=15)
+    towns: list[str] = Field(default=[], max_length=40)
+    project_id: int | None = None
+
+
+@app.post("/api/localkw/database")
+async def localkw_database(body: LocalKwDbIn, user=User):
+    if not dfs.ready():
+        raise HTTPException(400, "Connect DataForSEO in Settings first.")
+    domains = []
+    if body.project_id:
+        p = _own("projects", body.project_id, user)
+        domains = [p["domain"]] + [c for c in json.loads(p.get("competitors") or "[]") if c]
+    try:
+        return await _run(localkw.database, body.services, body.towns, domains)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except dfs.DFSError as e:
+        raise HTTPException(502, str(e)) from e
+
+
 @app.get("/api/localkw/defaults")
 def localkw_defaults(user=User):
     return {"services": localkw.DEFAULT_SERVICES, "towns": localkw.default_towns(user), "ready": dfs.ready()}
