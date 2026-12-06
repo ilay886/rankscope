@@ -108,6 +108,13 @@ def _local_jobs(now: float) -> None:
             except Exception as e:  # noqa: BLE001
                 print(f"[review reminder] {e}")
                 break
+    for t in local.track_due(now):  # weekly map-rank scans for the tracked keywords, silent (no emails)
+        u = db.query_one("SELECT * FROM users WHERE id=?", (t["user_id"],))
+        try:
+            local.track_run(t, u)
+        except Exception as e:  # noqa: BLE001
+            print(f"[map track] business {t['business_id']} '{t['keyword']}': {e}")
+            break
     for r in citations.due(now):
         try:
             citations.recheck(r["id"], r["user_id"])

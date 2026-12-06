@@ -484,3 +484,73 @@ def website_nap(b: dict) -> dict:
         "address": bool(street_word) and street_word.lower() in text.lower() and (not street_num or street_num[0] in text),
         "schema": has_schema,
     }
+
+
+# ---- Automatic weekly map tracking: up to 10 keywords per business, re-scanned every week, no reports -----------
+TRACK_SCHEMA = """CREATE TABLE IF NOT EXISTS map_track (
+    business_id INTEGER NOT NULL REFERENCES local_businesses(id) ON DELETE CASCADE,
+    keyword TEXT NOT NULL, grid INTEGER NOT NULL DEFAULT 5, radius_km REAL NOT NULL DEFAULT 5,
+    created REAL NOT NULL, last_run REAL, PRIMARY KEY (business_id, keyword))"""
+TRACK_EVERY = 7 * 86400
+TRACK_MAX = 10
+DEFAULT_TRACK = ["roofer", "roofing contractor", "roofing company", "roof repair", "roof replacement",
+                 "roofer near me", "emergency roof repair", "flat roof repair", "siding contractor", "gutter installation"]
+
+
+def track_ensure() -> None:
+    db.execute(TRACK_SCHEMA)
+
+
+def track_list(bid: int) -> list[dict]:
+    track_ensure()
+    out = []
+    for t in db.query("SELECT * FROM map_track WHERE business_id=? ORDER BY created, keyword", (bid,)):
+        runs = db.query("SELECT id, avg_rank, top3_share, created, status FROM grid_scans WHERE business_id=? AND keyword=? AND status='done' "
+                        "ORDER BY created DESC LIMIT 8", (bid, t["keyword"]))
+        last, prev = (runs[0] if runs else None), (runs[1] if len(runs) > 1 else None)
+        out.append({**t, "last": last, "prev": prev, "history": [{"avg": r["avg_rank"], "top3": r["top3_share"], "ts": r["created"]} for r in reversed(runs)],
+                    "running": bool(db.query_one("SELECT 1 FROM grid_scans WHERE business_id=? AND keyword=? AND status='running'", (bid, t["keyword"]))),
+                    "tip": _track_tip(t["keyword"], last)})
+    return out
+
+
+def _track_tip(kw: str, last: dict | None) -> str:
+    if not last:
+        return "First scan runs automatically within the hour."
+    a = last["avg_rank"] or 21
+    if a <= 3:
+        return "In the map pack. Keep getting reviews that mention it."
+    if a <= 8:
+        return f"Close to the top 3: ask the next customers to mention “{kw}” in their review, and post a Google update about it."
+    return (f"Add “{kw}” to the profile's services and description, link the profile to the matching page on your site, "
+            "and post a Google update with a real job photo for it.")
+
+
+def track_set(bid: int, keywords: list[str], grid: int = 5, radius_km: float = 5) -> list[dict]:
+    track_ensure()
+    kws = []
+    for k in keywords:
+        k = re.sub(r"\s+", " ", (k or "").strip().lower())[:80]
+        if k and k not in kws:
+            kws.append(k)
+    kws = kws[:TRACK_MAX]
+    have = {r["keyword"] for r in db.query("SELECT keyword FROM map_track WHERE business_id=?", (bid,))}
+    for k in have - set(kws):
+        db.execute("DELETE FROM map_track WHERE business_id=? AND keyword=?", (bid, k))
+    for k in kws:
+        if k in have:
+            db.execute("UPDATE map_track SET grid=?, radius_km=? WHERE business_id=? AND keyword=?", (grid, radius_km, bid, k))
+        else:
+            db.execute("INSERT INTO map_track(business_id, keyword, grid, radius_km, created) VALUES (?,?,?,?,?)", (bid, k, grid, radius_km, time.time()))
+    return track_list(bid)
+
+
+def track_due(now: float, limit: int = 10) -> list[dict]:
+    track_ensure()
+    return db.query("SELECT t.*, b.user_id FROM map_track t JOIN local_businesses b ON b.id=t.business_id "
+                    "WHERE t.last_run IS NULL OR t.last_run < ? ORDER BY COALESCE(t.last_run, 0) LIMIT ?", (now - TRACK_EVERY, limit))
+
+
+def track_run(t: dict, user: dict) -> None:
+    db.execute("UPDATE map_track SET last_run=? WHERE business_id=? AND keyword=?", (time.time(), t["business_id"], t["keyword"]))
+    start_scan(business(t["business_id"], user), user, t["keyword"], t["grid"], t["radius_km"])

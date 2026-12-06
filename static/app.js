@@ -1266,6 +1266,39 @@ views.local = async (p) => {
   } catch (e) { $("#gbpList").innerHTML = errorBox(e); }
 };
 
+async function trackCard(b) {
+  const box = $("#trackBox");
+  if (!box) return;
+  let t;
+  try { t = await api(`/api/local/businesses/${b.id}/track`); } catch (e) { box.innerHTML = errorBox(e); return; }
+  const arrow = (x) => { if (!x.last || !x.prev) return ""; const d = Math.round((x.prev.avg_rank - x.last.avg_rank) * 10) / 10;
+    return d > 0 ? `<span style="color:var(--good)">▲ ${d}</span>` : d < 0 ? `<span style="color:var(--bad)">▼ ${-d}</span>` : '<span class="muted">=</span>'; };
+  const edit = () => {
+    const cur = t.items.map((x) => x.keyword);
+    box.innerHTML = `<h2 style="margin-top:0">Keywords tracked every week</h2><p class="muted" style="font-size:13px;margin-top:0">One per line, up to ${t.max}. Each is scanned on a 5 × 5 grid, 5 km around this office, once a week. Nothing is emailed; results wait here.</p>
+      <textarea id="tkK" rows="10" style="width:100%">${esc((cur.length ? cur : t.defaults).join("\n"))}</textarea>
+      <div class="task-actions"><button class="btn small" id="tkSave">Save and track</button> ${cur.length ? '<button class="link-btn" id="tkCancel">Cancel</button>' : ""}</div>`;
+    $("#tkSave").onclick = async () => {
+      try { t = { ...t, ...(await api(`/api/local/businesses/${b.id}/track`, { method: "POST", body: { keywords: $("#tkK").value.split("\n"), grid: 5, radius_km: 5 } })) }; show(); toast("Tracking every week. First scans start within the hour."); }
+      catch (e) { toast(e.message, true); }
+    };
+    const c = $("#tkCancel"); if (c) c.onclick = show;
+  };
+  const show = () => {
+    if (!t.items.length) {
+      box.innerHTML = `<div class="card-head"><h2 style="margin:0">Weekly map tracking</h2></div><p class="muted" style="margin:6px 0 10px">Pick up to ${t.max} keywords and RankScope re-scans them every week by itself, so you can see this office move up the map over time.</p><button class="btn small" id="tkStart">Choose keywords</button>`;
+      $("#tkStart").onclick = edit; return;
+    }
+    box.innerHTML = `<div class="card-head"><h2 style="margin:0">Weekly map tracking · ${t.items.length} keywords</h2><button class="link-btn" id="tkEdit">Edit keywords</button></div>
+      <table><thead><tr><th>Keyword</th><th class="num">Avg rank</th><th class="num">Top 3</th><th class="num">vs last week</th><th>Next step</th></tr></thead><tbody>
+      ${t.items.map((x) => `<tr><td>${x.last ? `<a href="#/local?id=${b.id}&tab=map&scan=${x.last.id}">${esc(x.keyword)}</a>` : esc(x.keyword)}${x.running ? ' <span class="chip warning">scanning</span>' : ""}</td>
+        <td class="num">${x.last ? `<b style="color:${rankColor(Math.round(x.last.avg_rank))}">${x.last.avg_rank}</b>` : "–"}</td><td class="num">${x.last ? x.last.top3_share + "%" : "–"}</td>
+        <td class="num">${arrow(x)}</td><td style="font-size:12px">${esc(x.tip)}</td></tr>`).join("")}</tbody></table>`;
+    $("#tkEdit").onclick = edit;
+  };
+  show();
+}
+
 async function mapTab(b, el, p) {
   if (!STATUS.places_key && !STATUS.dfs) {
     el.innerHTML = `<div class="card" style="text-align:center;padding:36px"><h2>Map Rank Tracker needs one free Google key (or DataForSEO)</h2>
@@ -1274,7 +1307,7 @@ async function mapTab(b, el, p) {
     return;
   }
   const sid = p.scan ? Number(p.scan) : b.scans[0]?.id;
-  el.innerHTML = `<div class="grid" style="grid-template-columns:300px minmax(0,1fr)">
+  el.innerHTML = `<div id="trackBox" class="card" style="margin-bottom:14px">${loading()}</div><div class="grid" style="grid-template-columns:300px minmax(0,1fr)">
     <div><div class="card"><h2>New scan</h2><form id="sf2" class="form-grid">
       <label>Keyword customers search<input type="text" id="sk" placeholder="e.g. coffee shop" value="${esc(b.scans[0]?.keyword || b.category || "")}"></label>
       <label>Grid<select id="sg"><option value="3">3 × 3 (9 points)</option><option value="5" selected>5 × 5 (25 points)</option><option value="7">7 × 7 (49 points)</option><option value="9">9 × 9 (81 points)</option></select></label>
@@ -1293,6 +1326,7 @@ async function mapTab(b, el, p) {
     } catch (err) { toast(err.message, true); }
   };
   el.querySelectorAll("[data-s]").forEach((x) => (x.onclick = () => (location.hash = `#/local?id=${b.id}&tab=map&scan=${x.dataset.s}`)));
+  trackCard(b);
   if (!sid) return;
   const s = await api(`/api/local/businesses/${b.id}/scans/${sid}`);
   const out = $("#scanOut");

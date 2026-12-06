@@ -1740,6 +1740,26 @@ def jobphotos_delete(pid: int, user=User):
     return {"ok": True}
 
 
+class TrackIn(BaseModel):
+    keywords: list[str] = Field(max_length=10)
+    grid: int = 5
+    radius_km: float = 5
+
+
+@app.get("/api/local/businesses/{bid}/track")
+def local_track_get(bid: int, user=User):
+    _biz(bid, user)
+    return {"items": local.track_list(bid), "defaults": local.DEFAULT_TRACK, "max": local.TRACK_MAX}
+
+
+@app.post("/api/local/businesses/{bid}/track")
+def local_track_set(bid: int, body: TrackIn, user=User):
+    _biz(bid, user)
+    if body.grid not in (3, 5, 7) or not (0.5 <= body.radius_km <= 20):
+        raise HTTPException(400, "Grid must be 3, 5 or 7 and radius 0.5–20 km")
+    return {"items": local.track_set(bid, body.keywords, body.grid, body.radius_km)}
+
+
 @app.post("/api/local/businesses/{bid}/scans")
 def local_scan(bid: int, body: ScanIn, user=User):
     b = _biz(bid, user)
