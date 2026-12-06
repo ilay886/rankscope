@@ -40,6 +40,10 @@ Licensed & Insured · PA HIC #PA209178 · NJ HIC #13VH14032800"""
 
 def ensure() -> None:
     db.execute(SCHEMA)
+    try:
+        db.execute("ALTER TABLE leads ADD COLUMN forwarded REAL")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _s(key: str, default: str = "") -> str:
@@ -102,9 +106,39 @@ def _send(lead: dict, st: dict) -> None:
         s.send_message(msg)
 
 
+def _forward(lead: dict, st: dict, to: list[str]) -> None:
+    """Pass every new lead on as a plain email (e.g. to a CRM's lead-intake address such as Workiz)."""
+    c = notify.smtp_config()
+    if not (c["user"] and c["password"]):
+        raise RuntimeError("Email isn't connected (Settings → Email).")
+    lines = [f"Name: {lead.get('name') or ''}", f"Phone: {lead.get('phone') or ''}", f"Email: {lead.get('email') or ''}",
+             f"ZIP: {lead.get('zip') or ''}", f"Service: {lead.get('service') or ''}", f"Message: {lead.get('message') or ''}",
+             f"Page: {lead.get('page') or ''}", "Source: ecogreenextrior.com website form"]
+    msg = EmailMessage()
+    msg["Subject"] = f"New website lead: {lead.get('name') or 'no name'} - {lead.get('service') or 'quote request'}"
+    msg["From"] = formataddr((st["from_name"], st["from_email"]))
+    msg["To"] = ", ".join(to)
+    if lead.get("email"):
+        msg["Reply-To"] = lead["email"]
+    msg.set_content("\n".join(lines))
+    with smtplib.SMTP(c["host"], c["port"], timeout=30) as s:
+        s.starttls(context=ssl.create_default_context())
+        s.login(c["user"], c["password"])
+        s.send_message(msg)
+
+
 def run_due() -> None:
     ensure()
     st = settings()
+    to = [x.strip() for x in (st.get("notify_to") or "").split(",") if _EMAIL.match(x.strip())]
+    if to:
+        for lead in db.query("SELECT * FROM leads WHERE forwarded IS NULL AND created>? ORDER BY id LIMIT 20",
+                            (float(_s("lead_notify_since", "0") or 0),)):
+            try:
+                _forward(lead, st, to)
+                db.execute("UPDATE leads SET forwarded=? WHERE id=?", (time.time(), lead["id"]))
+            except Exception as e:  # noqa: BLE001
+                db.execute("UPDATE leads SET forwarded=-1, error=? WHERE id=?", (f"Forward failed: {e}"[:300], lead["id"]))
     for lead in db.query("SELECT * FROM leads WHERE status='queued' AND reply_due<=? ORDER BY id LIMIT 20", (time.time(),)):
         if not st["enabled"]:
             db.execute("UPDATE leads SET status='paused' WHERE id=?", (lead["id"],))

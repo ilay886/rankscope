@@ -1546,6 +1546,7 @@ async def public_lead(request: Request):
 
 class LeadSettingsIn(BaseModel):
     enabled: bool | None = None
+    notify_to: str | None = Field(default=None, max_length=500)
     from_email: str | None = None
     from_name: str | None = None
     subject: str | None = None
@@ -1567,6 +1568,14 @@ def leads_settings(body: LeadSettingsIn, user=User):
             google.set_setting(f"lead_{k}", v.strip()[:5000])
     if body.enabled is not None:
         google.set_setting("lead_reply_enabled", "1" if body.enabled else "0")
+    if body.notify_to is not None:
+        emails = [x.strip() for x in body.notify_to.replace(";", ",").split(",") if x.strip()]
+        bad = [x for x in emails if not leads._EMAIL.match(x)]
+        if bad:
+            raise HTTPException(400, f"Not a valid email: {bad[0]}")
+        if ", ".join(emails[:5]) != leads.settings()["notify_to"]:
+            google.set_setting("lead_notify_since", str(time.time()))  # only leads from now on, never a backlog
+        google.set_setting("lead_notify_to", ", ".join(emails[:5]))
     return leads.settings()
 
 

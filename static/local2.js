@@ -577,10 +577,11 @@ views.leads = async () => {
       <label class="muted" style="font-size:12px">Subject</label><input id="lrSub" value="${esc(s.subject)}" style="width:100%;margin-bottom:8px">
       <label class="muted" style="font-size:12px">Message: {first} = first name, {service} = service they picked, {phone} = their phone</label>
       <textarea id="lrBody" rows="14" style="width:100%">${esc(s.body)}</textarea>
+      <label class="muted" style="font-size:12px;display:block;margin-top:10px">Also send every new lead to (e.g. your Workiz lead email; separate several with commas)</label><input id="lrTo" value="${esc(s.notify_to || "")}" placeholder="name@msg.workiz.com" style="width:100%">
       <button class="btn" id="lrSave" style="margin-top:8px">Save</button></div>
     <div class="card"><h2>Leads</h2><div id="ldT"></div></div></div>`;
   $("#lrSave").onclick = async () => {
-    await api("/api/leads/settings", { method: "POST", body: { enabled: $("#lrOn").checked, from_name: $("#lrName").value, from_email: $("#lrFrom").value, subject: $("#lrSub").value, body: $("#lrBody").value } });
+    await api("/api/leads/settings", { method: "POST", body: { enabled: $("#lrOn").checked, from_name: $("#lrName").value, from_email: $("#lrFrom").value, subject: $("#lrSub").value, body: $("#lrBody").value, notify_to: $("#lrTo").value } });
     toast("Saved");
   };
   makeTable($("#ldT"), { csv: "website-leads", pageSize: 50, rows: d.items, empty: "No leads yet. They'll show up here as soon as someone sends the form on the website.", columns: [
