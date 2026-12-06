@@ -80,11 +80,12 @@ def pick_gemini_model(models: list[str]) -> str:
     return cands[0] if cands else (models[0] if models else "gemini-2.5-flash")
 
 
-def _gemini(messages: list[dict], system: str, temperature: float, search: bool = False, meta: dict | None = None) -> str:
+def _gemini(messages: list[dict], system: str, temperature: float, search: bool = False, meta: dict | None = None,
+            timeout: float | None = None, model_override: str | None = None) -> str:
     c = config()
     if not c["gemini_key"]:
         raise AIError("Add your free Gemini key in Settings → AI first.")
-    model = c["gemini_model"] or pick_gemini_model(gemini_models(c["gemini_key"]))
+    model = model_override or c["gemini_model"] or pick_gemini_model(gemini_models(c["gemini_key"]))
     body = {"systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in messages],
             "generationConfig": {"temperature": temperature, "maxOutputTokens": 8192}}
@@ -96,7 +97,8 @@ def _gemini(messages: list[dict], system: str, temperature: float, search: bool 
     for attempt in range(8):
         tried.add(model)
         try:
-            r = http.post(f"{GEMINI}/models/{model}:generateContent", json=body, headers={"x-goog-api-key": c["gemini_key"]})
+            r = http.post(f"{GEMINI}/models/{model}:generateContent", json=body, headers={"x-goog-api-key": c["gemini_key"]},
+                          **({"timeout": timeout} if timeout else {}))
         except httpx.HTTPError as e:
             raise AIError(f"Couldn't reach Google Gemini: {e}") from e
         busy = r.status_code in (429, 500, 503) or (r.status_code >= 400 and re.search(r"high demand|overloaded|unavailable", r.text, re.I))
@@ -134,7 +136,7 @@ def _gemini(messages: list[dict], system: str, temperature: float, search: bool 
         if not text:
             reason = (d.get("candidates") or [{}])[0].get("finishReason") or (d.get("promptFeedback") or {}).get("blockReason")
             raise AIError(f"Gemini returned no answer ({reason or 'empty'}). Try rephrasing.")
-        if not c["gemini_model"]:
+        if not c["gemini_model"] and not model_override:
             _set("gemini_model", model)
         if meta is not None:
             gm = (d.get("candidates") or [{}])[0].get("groundingMetadata") or {}
@@ -271,9 +273,24 @@ def ask_web(prompt: str) -> tuple[str, dict]:
     """Answer like Google's AI search does: Gemini with Google Search grounding. Returns (answer, {sources, queries})."""
     if not config()["gemini_key"]:
         raise AIError("Checking Google's AI search answers needs a Gemini key (Settings → AI), even when Claude is your main AI.")
+    sysm = ("You are a helpful search assistant. Answer the user's question the way an AI search engine would, "
+            "recommending specific businesses, brands or websites where relevant.")
+    msgs = [{"role": "user", "content": prompt}]
     meta: dict = {}
-    text = _gemini([{"role": "user", "content": prompt}], "You are a helpful search assistant. Answer the user's question the way an AI search engine would, "
-                   "recommending specific businesses, brands or websites where relevant.", 0.4, search=True, meta=meta)
+    try:
+        text = _gemini(msgs, sysm, 0.4, search=True, meta=meta, timeout=90)
+    except AIError as e:
+        if "quota" in str(e).lower() or "limit" in str(e).lower():
+            raise
+        # slow or busy main model: retry once on a lighter, faster flash model
+        try:
+            lite = [m for m in gemini_models(config()["gemini_key"]) if "flash-lite" in m and not re.search(r"preview|exp|image|tts", m)]
+        except AIError:
+            lite = []
+        if not lite:
+            raise
+        meta = {}
+        text = _gemini(msgs, sysm, 0.4, search=True, meta=meta, timeout=90, model_override=sorted(lite)[-1])
     return text, meta
 
 

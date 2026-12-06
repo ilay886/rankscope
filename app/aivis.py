@@ -47,7 +47,7 @@ def check(pid: int, user: dict) -> dict:
     brand = _brand(p)
     comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
     engines = ["google_ai", "chatbot"] if ai.config()["gemini_key"] else ["chatbot"]
-    done, errors = 0, []
+    done, errors, gfail = 0, [], 0
     for pr in prompts:
         answers = {}
         for eng in engines:
@@ -59,8 +59,10 @@ def check(pid: int, user: dict) -> dict:
                     answers[eng] = (ai.ask_plain(pr["prompt"]), [])
             except ai.AIError as e:
                 errors.append(f"{ENGINES[eng]}: {e}")
-                if eng == "google_ai" and "quota" not in str(e).lower():
-                    engines = [x for x in engines if x != "google_ai"]
+                if eng == "google_ai":
+                    gfail += 1
+                    if gfail >= 3 or "quota" in str(e).lower() or "key" in str(e).lower():
+                        engines = [x for x in engines if x != "google_ai"]
         if not answers:
             continue
         # one extraction call per prompt: list of businesses/brands recommended, in order + sentiment about ours
