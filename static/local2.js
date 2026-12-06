@@ -653,13 +653,24 @@ views.listings = async () => {
     <div class="card" style="margin-bottom:14px"><div class="card-head"><h2>🔑 Accounts &amp; dashboards</h2><label style="font-size:12px"><input type="checkbox" id="lsAll"> Show all directories</label></div>
       <p class="muted" style="font-size:12px;margin:0 0 8px">One click opens each site's owner dashboard. Save which email the account uses and whether it's verified. <b>Never save passwords here</b>: keep them in your password manager.</p>
       <div id="lsAcc"></div></div>
-    <div class="card" style="overflow-x:auto"><div class="card-head"><h2>Directories × offices</h2><button class="btn secondary small" id="lsScan">Re-scan all offices</button></div>
+    <div class="card" style="overflow-x:auto"><div class="card-head"><h2>Directories × offices</h2><span style="display:flex;gap:6px"><button class="btn small" id="lsFindAll">🔎 Find all listing URLs</button><button class="btn secondary small" id="lsScan">Re-scan all offices</button></span></div>
       <p class="muted" style="font-size:12px;margin:0 0 8px">${Object.entries(COL).filter(([k]) => k !== "skip").map(([k, [col, sym]]) => `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${col};color:#fff;font-size:10px;text-align:center;vertical-align:middle">${sym}</span> ${esc(d.statuses[k])}`).join(" &nbsp; ")}</p>
       <table class="tbl" style="min-width:560px"><thead><tr><th>Directory</th>${d.offices.map((o) => `<th style="text-align:center;font-size:12px">${esc(o.city)}</th>`).join("")}</tr></thead><tbody>
       ${groups.map((g) => `<tr><td colspan="${d.offices.length + 1}" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding-top:12px">${esc(g)}</td></tr>` +
         d.dirs.filter((x) => x.group === g).map((x) => `<tr><td><a href="${esc(x.add_url)}" target="_blank" rel="noopener">${esc(x.name)}</a></td>${d.offices.map((o) => `<td style="text-align:center">${chip(o.id, x.name)}</td>`).join("")}</tr>`).join("")).join("")}
       </tbody></table>
       <p class="muted" style="font-size:12px">Last scans: ${d.offices.map((o) => `${esc(o.city)} ${o.scanned ? ago(o.scanned) : "never"}`).join(" · ")}. A scan uses about 35 searches per office.</p></div>`;
+  $("#lsFindAll").onclick = async () => {
+    const b = $("#lsFindAll"); b.disabled = true; let n = 0;
+    try {
+      for (const [i, o] of d.offices.entries()) {
+        b.textContent = `Searching ${o.city} (${i + 1}/${d.offices.length})…`;
+        const r = await api(`/api/listings/${o.id}/find-all`, { method: "POST" });
+        n += Object.keys(r.found).length;
+      }
+      toast(`Found ${n} listing address${n === 1 ? "" : "es"}. The rest aren't listed yet, or need “Search” by hand.`); views.listings();
+    } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = "🔎 Find all listing URLs"; }
+  };
   const edit = async (oid, dn) => {
     const o = d.offices.find((x) => String(x.id) === String(oid)), x = d.cells[oid][dn], dir = d.dirs.find((z) => z.name === dn);
     $("#lsEdit").innerHTML = `<div class="card" style="border:2px solid var(--accent,#1a73e8);margin-bottom:14px"><div class="card-head"><h2>${esc(dn)} · ${esc(o.city)}</h2><button class="btn secondary small" id="lsX">Close</button></div>

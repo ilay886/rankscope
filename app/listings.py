@@ -73,6 +73,20 @@ def search_url(directory: str, b: dict) -> str | None:
     return t.format(q=quote_plus(b.get("title") or ""), loc=quote_plus(_city(b) + (", " + b["state"] if b.get("state") else "")))
 
 
+def _quick(b: dict, entry: tuple) -> str | None:
+    """Fast: one search on the directory for this office, no page download. Returns the listing address or None."""
+    name, d = entry[0], entry[1]
+    if d == "google.com":
+        return f"https://www.google.com/maps/place/?q=place_id:{b['place_id']}" if b.get("place_id") else None
+    if d in citations.MANUAL:
+        return None
+    brand = citations._brand(b["title"])
+    res = citations._search(f'site:{d} "{b["title"]}" {_city(b)}', 2840)
+    hits = [r for r in res if citations._on(r.get("domain"), d) and citations._looks_like_listing(r.get("url", ""))
+            and brand in citations._norm(r.get("title", "") + r.get("url", "") + r.get("snippet", ""))]
+    return hits[0]["url"] if hits else None
+
+
 def find(uid: int, bid: int, directory: str) -> dict:
     """Look for this office's listing on one directory and save its address on the board when found."""
     ensure()
@@ -80,12 +94,33 @@ def find(uid: int, bid: int, directory: str) -> dict:
     entry = next((e for e in citations.US if e[0] == directory), None)
     if not entry:
         raise ValueError("Unknown directory")
-    row = citations.check_one(b, entry, 2840)
+    url = _quick(b, entry)
     cur = db.query_one("SELECT * FROM listing_status WHERE business_id=? AND directory=?", (bid, directory)) or {}
-    if row.get("url") and not cur.get("url"):
-        st = cur.get("status") or {"correct": "live", "wrong": "fix", "unverified": "check"}.get(row.get("status"), "check")
-        save(uid, bid, directory, {"url": row["url"], "status": st, "issue": row.get("note") if row.get("status") == "wrong" else None})
-    return {"url": row.get("url"), "status": row.get("status"), "note": row.get("note"), "search_url": search_url(directory, b)}
+    if url and not cur.get("url"):
+        save(uid, bid, directory, {"url": url, "status": cur.get("status") or "check"})
+    return {"url": url, "search_url": search_url(directory, b)}
+
+
+def find_all(uid: int, bid: int) -> dict:
+    """Every directory for one office at once (in parallel, about 20 seconds)."""
+    from concurrent.futures import ThreadPoolExecutor
+    ensure()
+    b = local.business(bid, {"id": uid})
+    have = {r["directory"] for r in db.query("SELECT directory FROM listing_status WHERE business_id=? AND url IS NOT NULL AND url<>''", (bid,))}
+    todo = [e for e in citations.US if e[0] not in have]
+
+    def one(e):
+        try:
+            return e[0], _quick(b, e)
+        except Exception:  # noqa: BLE001
+            return e[0], None
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        found = dict(ex.map(one, todo))
+    for name, url in found.items():
+        if url:
+            cur = db.query_one("SELECT status FROM listing_status WHERE business_id=? AND directory=?", (bid, name)) or {}
+            save(uid, bid, name, {"url": url, "status": cur.get("status") or "check"})
+    return {"checked": len(todo), "found": {k: v for k, v in found.items() if v}}
 
 
 ACCOUNTS = """CREATE TABLE IF NOT EXISTS listing_accounts (
