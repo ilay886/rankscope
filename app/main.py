@@ -1679,6 +1679,18 @@ def listings_account(body: ListingAccountIn, user=User):
     return {"ok": True}
 
 
+class ListingFindIn(BaseModel):
+    directory: str = Field(max_length=80)
+
+
+@app.post("/api/listings/{bid}/find")
+async def listing_find(bid: int, body: ListingFindIn, user=User):
+    try:
+        return await _run(listings.find, user["id"], bid, body.directory)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.post("/api/listings/{bid}")
 def listings_save(bid: int, body: ListingIn, user=User):
     try:

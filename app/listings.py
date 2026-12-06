@@ -35,6 +35,59 @@ DASH = {
     "Houzz": "https://www.houzz.com/pro",
     "Instagram": "https://www.instagram.com/",
 }
+# Each directory's own search page, to open and grab the listing's address by hand.
+SEARCH = {
+    "Google Business Profile": "https://www.google.com/maps/search/{q}+{loc}",
+    "Facebook": "https://www.facebook.com/search/pages/?q={q}",
+    "Yelp": "https://www.yelp.com/search?find_desc={q}&find_loc={loc}",
+    "BBB": "https://www.bbb.org/search?find_country=USA&find_text={q}&find_loc={loc}",
+    "Bing Places": "https://www.bing.com/maps?q={q}+{loc}",
+    "Apple Business Connect": "https://maps.apple.com/?q={q}+{loc}",
+    "Nextdoor": "https://nextdoor.com/search/?query={q}",
+    "LinkedIn": "https://www.linkedin.com/search/results/companies/?keywords={q}",
+    "Angi": "https://www.angi.com/search?query={q}&location={loc}",
+    "HomeAdvisor": "https://www.homeadvisor.com/search.html?q={q}",
+    "Houzz": "https://www.houzz.com/professionals/query/{q}",
+    "Thumbtack": "https://www.thumbtack.com/search/?keyword={q}",
+    "Porch": "https://porch.com/search?q={q}",
+    "BuildZoom": "https://www.buildzoom.com/search?search={q}",
+    "Yellow Pages": "https://www.yellowpages.com/search?search_terms={q}&geo_location_terms={loc}",
+    "Superpages": "https://www.superpages.com/search?search_terms={q}&geo_location_terms={loc}",
+    "MapQuest": "https://www.mapquest.com/search/{q}+{loc}",
+    "Foursquare": "https://foursquare.com/explore?near={loc}&q={q}",
+    "Manta": "https://www.manta.com/search?search={q}&context=unknown&search_location={loc}",
+    "Chamber of Commerce": "https://www.chamberofcommerce.com/search?what={q}&where={loc}",
+    "MerchantCircle": "https://www.merchantcircle.com/search?q={q}&qn={loc}",
+    "Hotfrog": "https://www.hotfrog.com/search/{loc}/{q}",
+    "Cylex": "https://www.cylex.us.com/s?q={q}&c={loc}",
+    "EZlocal": "https://ezlocal.com/search?q={q}&l={loc}",
+    "Instagram": "https://www.instagram.com/explore/search/keyword/?q={q}",
+}
+
+
+def search_url(directory: str, b: dict) -> str | None:
+    from urllib.parse import quote_plus
+    t = SEARCH.get(directory)
+    if not t:
+        return None
+    return t.format(q=quote_plus(b.get("title") or ""), loc=quote_plus(_city(b) + (", " + b["state"] if b.get("state") else "")))
+
+
+def find(uid: int, bid: int, directory: str) -> dict:
+    """Look for this office's listing on one directory and save its address on the board when found."""
+    ensure()
+    b = local.business(bid, {"id": uid})
+    entry = next((e for e in citations.US if e[0] == directory), None)
+    if not entry:
+        raise ValueError("Unknown directory")
+    row = citations.check_one(b, entry, 2840)
+    cur = db.query_one("SELECT * FROM listing_status WHERE business_id=? AND directory=?", (bid, directory)) or {}
+    if row.get("url") and not cur.get("url"):
+        st = cur.get("status") or {"correct": "live", "wrong": "fix", "unverified": "check"}.get(row.get("status"), "check")
+        save(uid, bid, directory, {"url": row["url"], "status": st, "issue": row.get("note") if row.get("status") == "wrong" else None})
+    return {"url": row.get("url"), "status": row.get("status"), "note": row.get("note"), "search_url": search_url(directory, b)}
+
+
 ACCOUNTS = """CREATE TABLE IF NOT EXISTS listing_accounts (
     user_id INTEGER NOT NULL, directory TEXT NOT NULL, email TEXT, verified INTEGER NOT NULL DEFAULT 0,
     notes TEXT, updated REAL NOT NULL, PRIMARY KEY (user_id, directory))"""
@@ -94,7 +147,7 @@ def board(uid: int) -> dict:
                 st = "live"
             c = {"status": st, "label": STATUSES.get(st, st), "set_by_you": bool(m.get("status")),
                  "url": m.get("url") or (s or {}).get("url"), "issue": m.get("issue") or "", "notes": m.get("notes") or "",
-                 "scan": why, "updated": m.get("updated")}
+                 "scan": why, "updated": m.get("updated"), "search_url": search_url(d["name"], b)}
             row[d["name"]] = c
             bucket = "progress" if st in ("working", "code", "submitted") else st
             counts[bucket] = counts.get(bucket, 0) + 1

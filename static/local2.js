@@ -670,11 +670,19 @@ views.listings = async () => {
         <label style="font-size:12px">What's wrong<input id="lsIss" value="${esc(x.issue || "")}" placeholder="e.g. wrong phone, no website link"></label></div>
       <label style="font-size:12px;display:block;margin-top:8px">Notes (login email, how it was verified, next step)<textarea id="lsNotes" rows="2" style="width:100%">${esc(x.notes || "")}</textarea></label>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn small" id="lsSave">Save</button>
-        ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Open listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(dir.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add listing"} ↗</a>
+        ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Open listing ↗</a>` : `<button class="btn secondary small" id="lsFind">🔎 Find listing URL</button>`}
+        ${x.search_url ? `<a class="btn secondary small" href="${esc(x.search_url)}" target="_blank" rel="noopener">Search ${esc(dn)} ↗</a>` : ""}<a class="btn secondary small" href="${esc(dir.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add listing"} ↗</a>
         <a class="btn secondary small" href="${esc(dir.dash_url)}" target="_blank" rel="noopener">Open dashboard ↗</a>${d.accounts[dn] && d.accounts[dn].email ? `<span class="muted" style="font-size:12px;align-self:center">login: ${esc(d.accounts[dn].email)}${d.accounts[dn].verified ? " ✓ verified" : ""}</span>` : ""}
         <button class="btn secondary small" id="lsCopy">Copy ${esc(o.city)} details</button><button class="btn secondary small" id="lsCB2">⚡ ${esc(o.city)} fill button</button></div></div>`;
     $("#lsEdit").scrollIntoView({ behavior: "smooth", block: "start" });
     $("#lsX").onclick = () => { $("#lsEdit").innerHTML = ""; };
+    const fb = $("#lsFind");
+    if (fb) fb.onclick = async () => {
+      fb.disabled = true; fb.textContent = "Searching…";
+      try { const r = await api(`/api/listings/${oid}/find`, { method: "POST", body: { directory: dn } });
+        if (r.url) { $("#lsUrl").value = r.url; toast("Found it and saved the address."); views.listings(); }
+        else { fb.textContent = "Not found"; toast(`No ${dn} listing found for ${o.city}. Use “Search ${dn}” to look by hand, then paste the address.`); }
+      } catch (e) { toast(e.message, true); fb.disabled = false; fb.textContent = "🔎 Find listing URL"; } };
     $("#lsCB2").onclick = () => { cbShow(oid); $("#lsCB").scrollIntoView({ behavior: "smooth", block: "start" }); };
     $("#lsCopy").onclick = async () => {
       try { const p = await api(`/api/local/businesses/${oid}/citation-pack`);
