@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aibooster, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -2887,6 +2887,24 @@ def aivis_prompts(pid: int, body: PromptsIn, user=User):
 async def aivis_suggest(pid: int, user=User):
     _own("projects", pid, user)
     return {"items": await _run(aivis.suggest, pid, user)}
+
+
+@app.get("/api/projects/{pid}/aibooster")
+def aibooster_get(pid: int, user=User):
+    _own("projects", pid, user)
+    return aibooster.plan(pid, user)
+
+
+class BoostAnswersIn(BaseModel):
+    prompt_ids: list[int] | None = Field(default=None, max_length=10)
+
+
+@app.post("/api/projects/{pid}/aibooster/answers")
+async def aibooster_answers(pid: int, body: BoostAnswersIn, user=User):
+    _own("projects", pid, user)
+    if not ai.ready():
+        raise HTTPException(400, "Turn on the free AI in Settings first.")
+    return {"items": await _run(aibooster.answers, pid, user, body.prompt_ids)}
 
 
 @app.post("/api/projects/{pid}/aivis/check")

@@ -257,8 +257,55 @@ views.settings = async (p) => {
 // ===== AI Search & GEO tab =====
 async function projectAISearch(pr, el, p) {
   const sub = p.sub || "visibility";
-  el.innerHTML = `<div class="subtabs">${[["visibility", "AI visibility"], ["geo", "GEO optimizer"]].map(([k, l]) => `<a class="${k === sub ? "active" : ""}" href="#/project?id=${pr.id}&tab=aivis&sub=${k}">${l}</a>`).join("")}</div><div id="ais"></div>`;
-  return sub === "geo" ? projectGEO(pr, $("#ais")) : projectAIVis(pr, $("#ais"));
+  el.innerHTML = `<div class="subtabs">${[["visibility", "AI visibility"], ["booster", "🚀 AI Booster"], ["geo", "GEO optimizer"]].map(([k, l]) => `<a class="${k === sub ? "active" : ""}" href="#/project?id=${pr.id}&tab=aivis&sub=${k}">${l}</a>`).join("")}</div><div id="ais"></div>`;
+  return sub === "geo" ? projectGEO(pr, $("#ais")) : sub === "booster" ? projectBooster(pr, $("#ais")) : projectAIVis(pr, $("#ais"));
+}
+
+async function projectBooster(pr, el) {
+  el.innerHTML = loading();
+  let b;
+  try { b = await api(`/api/projects/${pr.id}/aibooster`); } catch (e) { el.innerHTML = errorBox(e); return; }
+  const intro = `<div class="card geo-intro"><div><h2 style="margin:0">🚀 AI Booster: get recommended by AI</h2><p class="muted" style="margin:4px 0 0;font-size:13px">No tool can force ChatGPT, Gemini or Claude to name you. They recommend businesses they keep finding on sources they trust. This shows where the AI looked when it recommended someone else, and what to do so it finds you there next time.</p></div>
+    <a class="btn secondary" href="#/project?id=${pr.id}&tab=aivis">Run a new AI check</a></div>`;
+  if (!b.checked) { el.innerHTML = intro + `<div class="card section"><p>No AI checks yet. Open <a href="#/project?id=${pr.id}&tab=aivis">AI visibility</a>, add the questions your customers ask, and run a check. Then come back here for your to-do list.</p></div>`; return; }
+  const ICON = { directory: "📇", list: "🏆", news: "📰", forum: "💬", site: "🔎" };
+  const ST = { done: ["✓ Done", "pass"], waiting: ["⏳ Waiting", "warn"], todo: ["To do", "fail"] };
+  const act = (t, i) => t.action === "listings" ? `<a class="btn secondary small" href="#/listings">Open listings</a>`
+    : t.action === "outreach" ? `<button class="btn secondary small" data-out="${i}">+ Add to outreach</button>`
+    : t.action === "content" ? `<a class="btn secondary small" href="https://${esc(t.domain)}" target="_blank" rel="noopener">Open the page ↗</a>` : `<a class="btn secondary small" href="https://${esc(t.domain)}" target="_blank" rel="noopener">Open ↗</a>`;
+  el.innerHTML = intro + `<div class="kpis section">${kpi("AI mentions you", b.share == null ? "–" : b.share + "%", `in ${b.checked} questions checked`, true)}
+      ${kpi("Questions you're missing", b.missed, "the AI named someone else")}${kpi("Things to do", b.tasks.filter((t) => t.status !== "done").length, "from the sources the AI used")}
+      ${kpi("Engines checked", b.engines.length, b.engines.map((e) => ({ google_ai: "Google AI", chatbot: "AI chatbot" })[e] || e).join(", ") || "–")}</div>
+    <div class="grid g2" style="grid-template-columns:1.6fr 1fr"><div class="card"><div class="card-head"><h2>Your to-do list</h2></div>
+      ${b.tasks.length ? b.tasks.map((t, i) => `<div class="check-row"><span class="check-icon ${ST[t.status][1]}">${ICON[t.kind] || "•"}</span><div class="grow" style="min-width:0">
+        <b>${esc(t.title)}</b> <span class="muted" style="font-size:12px">· used in ${t.count} answer${t.count > 1 ? "s" : ""} · ${ST[t.status][0]}</span>
+        <div class="d">${esc(t.why)}</div><div class="muted" style="font-size:12px" dir="auto">e.g. “${esc(t.prompts[0] || "")}”</div>
+        <div class="task-actions">${act(t, i)}</div></div></div>`).join("") : `<p class="muted">The AI didn't show its sources for the questions you're missing. Run the check again with Google AI turned on.</p>`}</div>
+      <div><div class="card"><h2>Who the AI named instead</h2>${b.rivals.length ? b.rivals.map((r) => `<div class="check-row"><span class="check-icon warn">${r.count}</span><div><b dir="auto">${esc(r.name)}</b></div></div>`).join("") : '<p class="muted">No other businesses named yet.</p>'}</div>
+        <div class="card section"><h2>Answers for your website</h2><p class="muted" style="font-size:13px;margin-top:0">Short, direct answers to the questions you're missing, with FAQ schema, so AI can quote your site. Facts come only from your listings; anything missing is marked [ADD].</p>
+          <button class="btn small" id="bAns" ${b.missed ? "" : "disabled"}>✨ Write ${Math.min(b.missed, 6)} answers</button><div id="bAnsOut"></div></div>
+        <p class="muted" style="font-size:12px">Checks Google AI and an AI chatbot. ${esc(b.not_checked.join(", "))} aren't checked directly yet, but they lean on the same sources.</p></div></div>`;
+  el.querySelectorAll("[data-out]").forEach((x) => (x.onclick = async () => {
+    const t = b.tasks[Number(x.dataset.out)];
+    x.disabled = true;
+    try { await api(`/api/outreach`, { method: "POST", body: [{ name: t.domain, site: t.domain, page_url: t.url || `https://${t.domain}`, kind: t.kind === "news" ? "Local news" : "Best-of list", why: `AI used this source to answer: ${t.prompts[0] || ""}`, status: "todo" }] }); x.textContent = "✓ Added"; toast("Added to Outreach."); }
+    catch (e) { toast(e.message, true); x.disabled = false; }
+  }));
+  const ab = $("#bAns");
+  if (ab) ab.onclick = async () => {
+    if (!aiGuard()) return;
+    ab.disabled = true; $("#bAnsOut").innerHTML = aiThinking("Writing answers from your business facts…");
+    try {
+      const r = await api(`/api/projects/${pr.id}/aibooster/answers`, { method: "POST", body: {} });
+      if (!r.items.length) { $("#bAnsOut").innerHTML = '<p class="muted">Nothing to write.</p>'; return; }
+      const html = r.items.map((x) => `<h3>${esc(x.question)}</h3>\n<p>${esc(x.answer)}</p>`).join("\n");
+      const schema = '<script type="application/ld+json">' + r.items[0].schema + "<\/script>";
+      $("#bAnsOut").innerHTML = r.items.map((x) => `<div class="section"><b dir="auto">${esc(x.question)}</b><p dir="auto" style="margin:4px 0">${esc(x.answer)}</p><div class="muted" style="font-size:12px">Put it on: ${esc(x.page_hint || "")}</div></div>`).join("")
+        + `<div class="task-actions"><button class="link-btn" id="bCH">Copy HTML</button> <button class="link-btn" id="bCS">Copy FAQ schema</button></div>`;
+      $("#bCH").onclick = () => copyText(html); $("#bCS").onclick = () => copyText(schema);
+    } catch (e) { $("#bAnsOut").innerHTML = errorBox(e); }
+    ab.disabled = false;
+  };
 }
 
 async function projectGEO(pr, el) {
