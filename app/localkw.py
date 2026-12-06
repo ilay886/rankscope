@@ -178,6 +178,18 @@ def _kind(kw: str, town_names: list[str]) -> tuple[str, str | None]:
     return "general", None
 
 
+def _service(kw: str, services: list[str]) -> str:
+    """The service this keyword is about: the one sharing the most words (by stem) with it."""
+    kws = {w[:5] for w in re.findall(r"[a-z]+", kw)}
+    best, score = "other", 0
+    for s in services:
+        ws = [w[:5] for w in re.findall(r"[a-z]+", s) if w not in ("near", "me", "the", "a", "and", "for")]
+        hit = sum(1 for w in ws if w in kws)
+        if ws and hit and hit / len(ws) > score and any(w in kws for w in ws if w not in {x[:5] for x in STOP}):
+            best, score = s, hit / len(ws)
+    return best
+
+
 def database(services: list[str], towns: list[str], domains: list[str], location: int = 2840) -> dict:
     """Google's keyword ideas for every service, plus the keywords your site and your competitors already show up for,
     filtered to your trade and sorted into categories (service, search type, town)."""
@@ -213,8 +225,7 @@ def database(services: list[str], towns: list[str], domains: list[str], location
             kw = (it.get("keyword") or "").lower().strip()
             if not kw or not it.get("volume") or not any(r in kw for r in roots):
                 continue
-            svc = next((s for s in services if all(w[:5] in kw for w in re.findall(r"[a-z]+", s) if w not in STOP and len(w) > 3)), None) \
-                or next((s for s in services if any(w[:5] in kw for w in re.findall(r"[a-z]+", s) if w not in STOP and len(w) > 3)), "other")
+            svc = _service(kw, services)
             kind, town = _kind(kw, town_names)
             cur = rows.get(kw)
             src_label = src if src != "competitor" else f"competitor: {what}"
