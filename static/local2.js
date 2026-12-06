@@ -731,3 +731,26 @@ views.listings = async () => {
     views.listings();
   };
 };
+
+
+// ---------- Map report: every 2 weeks, how each office moves on Google Maps for its tracked keywords ----------
+views.mapreport = async () => {
+  view.innerHTML = loading("Loading…");
+  let r; try { r = await api("/api/mapreport"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  const COLORS = ["#2f6fec", "#1a9e5c", "#ff642d", "#9b51e0", "#e8a400", "#d93f3f"];
+  if (!r.offices.length) { view.innerHTML = `<div class="page-head"><h1>Map report</h1></div><div class="card">No tracked keywords yet. Open an office in Local SEO → Map Rank Tracker and choose its weekly keywords.</div>`; return; }
+  const weeks = [...new Set(r.offices.flatMap((o) => o.trend.map((t) => t.week)))].sort();
+  const chg = (v) => v == null ? '<span class="muted">–</span>' : v > 0 ? `<b style="color:var(--good)">▲ ${v}</b>` : v < 0 ? `<b style="color:var(--bad)">▼ ${-v}</b>` : '<span class="muted">=</span>';
+  view.innerHTML = `<div class="page-head"><h1>Map report</h1><p class="muted">Your Google Maps position for each office's tracked keywords, scanned every week. A new report is ready every 2 weeks (you get an alert). Lower rank is better: 1–3 is the map pack, 20+ means not found.</p></div>
+    <div class="kpis section">${r.offices.map((o) => kpi(esc(o.city), o.avg ?? "–", o.avg_before != null ? `average map rank · was ${o.avg_before}` : "average map rank", o.avg != null && o.avg <= 5)).join("")}</div>
+    <div class="card"><h2>Improvement over time (average rank of all tracked keywords)</h2>${weeks.length > 1 ? '<div style="height:300px"><canvas id="mrAll"></canvas></div>' : '<p class="muted">The chart starts after the second weekly scan. Until then, this shows where each office starts.</p>'}</div>
+    ${r.offices.map((o, i) => `<div class="card section"><div class="card-head"><h2>${esc(o.city)}</h2><a class="link-btn" href="#/local?id=${o.id}&tab=map">Open map tracker →</a></div>
+      <table class="tbl"><thead><tr><th>Keyword</th><th class="num">Rank now</th><th class="num">2 weeks ago</th><th class="num">Change</th><th class="num">Top 3</th><th class="num">At start</th></tr></thead><tbody>
+      ${o.keywords.map((k) => `<tr><td>${esc(k.keyword)}</td><td class="num">${k.now != null ? `<b style="color:${rankColor(Math.round(k.now))}">${k.now}</b>` : "–"}</td><td class="num">${k.before ?? "–"}</td><td class="num">${chg(k.change)}</td><td class="num">${k.top3 != null ? k.top3 + "%" : "–"}</td><td class="num">${k.first ?? "–"}</td></tr>`).join("")}</tbody></table></div>`).join("")}`;
+  if (weeks.length > 1 && window.Chart) {
+    charts.push(new Chart($("#mrAll"), { type: "line", data: { labels: weeks, datasets: r.offices.map((o, i) => ({ label: o.city, data: weeks.map((w) => (o.trend.find((t) => t.week === w) || {}).avg ?? null),
+      borderColor: COLORS[i % COLORS.length], backgroundColor: COLORS[i % COLORS.length], tension: .3, spanGaps: true, pointRadius: 3 })) },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom" }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: average rank ${c.parsed.y}` } } },
+        scales: { y: { reverse: true, min: 1, suggestedMax: 21, title: { display: true, text: "Average map rank (1 = top)" } } } } }));
+  }
+};

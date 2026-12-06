@@ -1766,6 +1766,11 @@ class TrackIn(BaseModel):
     radius_km: float = 5
 
 
+@app.get("/api/mapreport")
+def map_report_get(user=User):
+    return local.map_report(user["id"])
+
+
 @app.get("/api/local/businesses/{bid}/track")
 def local_track_get(bid: int, user=User):
     _biz(bid, user)

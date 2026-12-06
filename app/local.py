@@ -554,3 +554,70 @@ def track_due(now: float, limit: int = 10) -> list[dict]:
 def track_run(t: dict, user: dict) -> None:
     db.execute("UPDATE map_track SET last_run=? WHERE business_id=? AND keyword=?", (time.time(), t["business_id"], t["keyword"]))
     start_scan(business(t["business_id"], user), user, t["keyword"], t["grid"], t["radius_km"])
+
+
+# ---- Map report every 2 weeks: tracked keywords per office, now vs 2 weeks ago, and the trend --------------------
+REPORT_EVERY = 14 * 86400
+
+
+def map_report(uid: int) -> dict:
+    track_ensure()
+    offices = []
+    for b in db.query("SELECT id, title, data FROM local_businesses WHERE user_id=? ORDER BY id", (uid,)):
+        d = json.loads(b["data"] or "{}")
+        kws = [r["keyword"] for r in db.query("SELECT keyword FROM map_track WHERE business_id=? ORDER BY created, keyword", (b["id"],))]
+        if not kws:
+            continue
+        rows, weeks = [], {}
+        for k in kws:
+            runs = db.query("SELECT avg_rank, top3_share, created FROM grid_scans WHERE business_id=? AND keyword=? AND status='done' "
+                            "ORDER BY created", (b["id"], k))
+            now = runs[-1] if runs else None
+            old = next((r for r in reversed(runs) if r["created"] <= (now["created"] if now else 0) - 12 * 86400), runs[0] if len(runs) > 1 else None)
+            rows.append({"keyword": k, "now": now and now["avg_rank"], "top3": now and now["top3_share"],
+                         "before": old and old["avg_rank"], "change": round(old["avg_rank"] - now["avg_rank"], 1) if now and old else None,
+                         "first": runs[0]["avg_rank"] if runs else None})
+            for r in runs:
+                wk = time.strftime("%Y-%m-%d", time.gmtime(r["created"] - (r["created"] % (7 * 86400))))
+                weeks.setdefault(wk, {}).setdefault(k, (r["avg_rank"], r["top3_share"]))
+        trend = []
+        for wk in sorted(weeks):
+            vals = list(weeks[wk].values())
+            trend.append({"week": wk, "avg": round(sum(v[0] for v in vals) / len(vals), 1),
+                          "top3": round(sum(v[1] for v in vals) / len(vals)), "keywords": len(vals),
+                          "by_kw": {k: v[0] for k, v in weeks[wk].items()}})
+        city = (d.get("address") or "").split(",")[-2].strip() if (d.get("address") or "").count(",") >= 2 else (d.get("city") or b["title"])
+        offices.append({"id": b["id"], "city": d.get("city") or city, "keywords": rows, "trend": trend,
+                        "avg": trend[-1]["avg"] if trend else None, "avg_before": trend[-3]["avg"] if len(trend) >= 3 else (trend[0]["avg"] if len(trend) > 1 else None)})
+    return {"offices": offices, "generated": time.time()}
+
+
+def report_due(now: float) -> list[int]:
+    """Users with tracked keywords whose last map report is 14+ days old."""
+    track_ensure()
+    out = []
+    for u in db.query("SELECT DISTINCT b.user_id FROM map_track t JOIN local_businesses b ON b.id=t.business_id"):
+        last = float(google.setting(f"map_report_last_{u['user_id']}") or 0)
+        if not last:  # first report two weeks after tracking starts, when there's something to compare
+            google.set_setting(f"map_report_last_{u['user_id']}", str(now))
+            continue
+        if now - last >= REPORT_EVERY:
+            out.append(u["user_id"])
+    return out
+
+
+def report_send(uid: int) -> None:
+    from . import notify
+    google.set_setting(f"map_report_last_{uid}", str(time.time()))
+    r = map_report(uid)
+    lines = []
+    for o in r["offices"]:
+        if o["avg"] is None:
+            continue
+        ch = f" (was {o['avg_before']})" if o["avg_before"] is not None else ""
+        up = sorted([k for k in o["keywords"] if k["change"]], key=lambda k: -k["change"])
+        best = f"; best move: {up[0]['keyword']} +{up[0]['change']}" if up and up[0]["change"] > 0 else ""
+        lines.append(f"{o['city']}: average map rank {o['avg']}{ch}{best}")
+    if not lines:
+        return
+    notify.alert(uid, "map_report", "Your 2-week Google Maps report is ready", "\n".join(lines), "#/mapreport")

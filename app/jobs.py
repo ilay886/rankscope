@@ -115,6 +115,11 @@ def _local_jobs(now: float) -> None:
         except Exception as e:  # noqa: BLE001
             print(f"[map track] business {t['business_id']} '{t['keyword']}': {e}")
             break
+    for uid in local.report_due(now):  # every 2 weeks: map report (in-app alert, emailed if email is connected)
+        try:
+            local.report_send(uid)
+        except Exception as e:  # noqa: BLE001
+            print(f"[map report] user {uid}: {e}")
     for r in citations.due(now):
         try:
             citations.recheck(r["id"], r["user_id"])
