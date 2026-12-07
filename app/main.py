@@ -1799,6 +1799,17 @@ def local_track_get(bid: int, user=User):
     return {"items": local.track_list(bid), "defaults": local.DEFAULT_TRACK, "max": local.TRACK_MAX}
 
 
+@app.get("/api/local/businesses/{bid}/track/suggest")
+async def local_track_suggest(bid: int, user=User):
+    _biz(bid, user)
+    if not dfs.ready():
+        raise HTTPException(400, "Keyword numbers need DataForSEO. Add it in Settings.")
+    try:
+        return await _run(local.track_suggest, bid, user)
+    except (ValueError, dfs.DFSError) as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/local/businesses/{bid}/track")
 def local_track_set(bid: int, body: TrackIn, user=User):
     _biz(bid, user)

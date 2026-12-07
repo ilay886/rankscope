@@ -545,6 +545,52 @@ def track_set(bid: int, keywords: list[str], grid: int = 5, radius_km: float = 5
     return track_list(bid)
 
 
+SUGGEST_SERVICES = ["roofer", "roofers", "roofing contractor", "roofing company", "roofing", "roof repair", "roof replacement",
+                    "new roof", "roof leak repair", "emergency roof repair", "flat roof repair", "roof inspection", "roof installation",
+                    "storm damage roof repair", "shingle roof replacement", "siding contractor", "siding installation", "siding repair",
+                    "gutter installation", "gutter repair", "gutter guards", "commercial roofing"]
+# Terms that bring info-seekers or other trades more than people hiring a roofer for their home
+SUGGEST_SKIP = re.compile(r"\b(metal roofing|skylight|commercial)\b")
+
+
+def track_suggest(bid: int, user: dict, n: int = TRACK_MAX) -> dict:
+    """Pick the keywords people around this office really search, using Google Ads numbers for the office's town."""
+    from . import localkw
+    b = business(bid, user)
+    m = re.search(r",\s*([A-Z]{2})\s+\d{5}", b.get("address") or "")
+    parts = [x.strip() for x in (b.get("address") or "").split(",")]
+    town = b.get("city") or (parts[-2] if len(parts) >= 2 else "")
+    if not town:
+        raise ValueError("This office has no town on its profile, so RankScope can't look up local searches.")
+    label = f"{town}, {m.group(1) if m else 'PA'}"
+    res = localkw.find(SUGGEST_SERVICES, [label], near_me=True)
+    seen, local_, named = set(), [], []
+
+    def stem(k: str) -> str:  # "roofer near me" and "roofers near me" are the same map results
+        return re.sub(r"\b(roofers?|roofing)\b", "roof", k.replace(" near me", "").replace(" " + parse_town_name(label), ""))
+
+    for r in res["items"]:
+        k = r["keyword"]
+        if SUGGEST_SKIP.search(k) or not r.get("volume"):
+            continue
+        key = (stem(k), r["type"] == "near me", r["type"] == "town name")
+        if key in seen:
+            continue
+        seen.add(key)
+        (named if r["type"] == "town name" else local_).append({"keyword": k, "volume": r["volume"], "type": r["type"], "cpc": r.get("cpc")})
+    # Most of the list: what locals type (biggest first). Two town-name searches: easiest wins, the office is in that town.
+    town_n = min(2, len(named))
+    picks = local_[: n - town_n] + named[:town_n]
+    picks += [x for x in local_[n - town_n:] + named[town_n:]][: n - len(picks)]
+    cur = {r["keyword"] for r in db.query("SELECT keyword FROM map_track WHERE business_id=?", (bid,))}
+    return {"town": label, "items": picks, "dropped": sorted(cur - {p["keyword"] for p in picks}),
+            "note": "Monthly Google searches from people in this town. Google shows 10 for anything between 0 and 15."}
+
+
+def parse_town_name(label: str) -> str:
+    return re.sub(r"[^a-z0-9 ]", "", label.split(",")[0].lower()).strip()
+
+
 def track_due(now: float, limit: int = 10) -> list[dict]:
     track_ensure()
     return db.query("SELECT t.*, b.user_id FROM map_track t JOIN local_businesses b ON b.id=t.business_id "

@@ -1301,7 +1301,18 @@ async function trackCard(b) {
     const cur = t.items.map((x) => x.keyword);
     box.innerHTML = `<h2 style="margin-top:0">Keywords tracked every week</h2><p class="muted" style="font-size:13px;margin-top:0">One per line, up to ${t.max}. Each is scanned on a 5 × 5 grid, 5 km around this office, once a week. Nothing is emailed; results wait here.</p>
       <textarea id="tkK" rows="10" style="width:100%">${esc((cur.length ? cur : t.defaults).join("\n"))}</textarea>
-      <div class="task-actions"><button class="btn small" id="tkSave">Save and track</button> ${cur.length ? '<button class="link-btn" id="tkCancel">Cancel</button>' : ""}</div>`;
+      <div class="task-actions"><button class="btn small" id="tkSave">Save and track</button> <button class="btn small secondary" id="tkFind">✨ Find better keywords</button> ${cur.length ? '<button class="link-btn" id="tkCancel">Cancel</button>' : ""}</div><div id="tkSug"></div>`;
+    $("#tkFind").onclick = async () => {
+      const bt = $("#tkFind"); bt.disabled = true; bt.textContent = "Checking Google searches…";
+      try {
+        const s = await api(`/api/local/businesses/${b.id}/track/suggest`);
+        $("#tkK").value = s.items.map((x) => x.keyword).join("\n");
+        $("#tkSug").innerHTML = `<p class="muted" style="font-size:12px;margin:10px 0 4px">Monthly searches by people in ${esc(s.town)}. ${esc(s.note)} Check the list above, then press Save.</p>
+          <table><thead><tr><th>Keyword</th><th>Kind</th><th class="num">Searches / month</th></tr></thead><tbody>${s.items.map((x) => `<tr><td>${esc(x.keyword)}</td><td>${esc(x.type)}</td><td class="num">${x.volume}</td></tr>`).join("")}</tbody></table>
+          ${s.dropped.length ? `<p class="muted" style="font-size:12px">Leaving out (few or no searches here): ${s.dropped.map(esc).join(", ")}</p>` : ""}`;
+      } catch (e) { toast(e.message, true); }
+      bt.disabled = false; bt.textContent = "✨ Find better keywords";
+    };
     $("#tkSave").onclick = async () => {
       try { t = { ...t, ...(await api(`/api/local/businesses/${b.id}/track`, { method: "POST", body: { keywords: $("#tkK").value.split("\n"), grid: 5, radius_km: 5 } })) }; show(); toast("Tracking every week. First scans start within the hour."); }
       catch (e) { toast(e.message, true); }
