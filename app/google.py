@@ -42,6 +42,16 @@ CREATE TABLE IF NOT EXISTS google_tokens (
     scopes TEXT NOT NULL DEFAULT '',
     connected REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gsc_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL DEFAULT '',
+    refresh_token TEXT NOT NULL,
+    access_token TEXT NOT NULL DEFAULT '',
+    expires REAL NOT NULL DEFAULT 0,
+    connected REAL NOT NULL,
+    UNIQUE(user_id, email)
+);
 """
 
 # Swappable for tests.
@@ -79,7 +89,7 @@ def configured() -> bool:
 
 # ---- OAuth ------------------------------------------------------------------------
 
-def auth_url(user_id: int, redirect_uri: str) -> str:
+def auth_url(user_id: int, redirect_uri: str, purpose: str = "main") -> str:
     cid, _ = client_creds()
     if not cid:
         raise GoogleError("Google isn't set up yet — the admin needs to add the OAuth client in Settings.")
@@ -88,25 +98,48 @@ def auth_url(user_id: int, redirect_uri: str) -> str:
         now = time.time()
         for k in [k for k, v in _states.items() if v[1] < now]:
             _states.pop(k, None)
-        _states[state] = (user_id, now + 600, redirect_uri)
+        _states[state] = (user_id, now + 600, redirect_uri, purpose)
+    if purpose == "gsc":  # an extra Google account, only to read Search Console
+        return AUTH_URL + "?" + urlencode({
+            "client_id": cid, "redirect_uri": redirect_uri, "response_type": "code",
+            "scope": "openid email https://www.googleapis.com/auth/webmasters.readonly",
+            "access_type": "offline", "prompt": "select_account consent", "state": state})
     return AUTH_URL + "?" + urlencode({
         "client_id": cid, "redirect_uri": redirect_uri, "response_type": "code", "scope": " ".join(SCOPES + (["https://www.googleapis.com/auth/adwords"] if setting("ads_developer_token") else [])),
         "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true", "state": state,
     })
 
 
-def finish_auth(state: str, code: str) -> int:
+def finish_auth(state: str, code: str) -> str:
     with _lock:
         entry = _states.pop(state, None)
     if not entry or entry[1] < time.time():
         raise GoogleError("This sign-in link expired. Click Connect Google again.")
-    user_id, _, redirect_uri = entry
+    user_id, _, redirect_uri = entry[:3]
+    purpose = entry[3] if len(entry) > 3 else "main"
     cid, sec = client_creds()
     r = http.post(TOKEN_URL, data={"code": code, "client_id": cid, "client_secret": sec,
                                    "redirect_uri": redirect_uri, "grant_type": "authorization_code"})
     tok = r.json()
     if r.status_code != 200 or "access_token" not in tok:
         raise GoogleError(f"Google sign-in failed: {tok.get('error_description') or tok.get('error') or r.text[:200]}")
+    if purpose == "gsc":
+        email = ""
+        try:
+            email = http.get(USERINFO_URL, headers={"Authorization": f"Bearer {tok['access_token']}"}).json().get("email", "")
+        except (httpx.HTTPError, ValueError):
+            pass
+        old = db.query_one("SELECT refresh_token FROM gsc_accounts WHERE user_id=? AND email=?", (user_id, email))
+        refresh = tok.get("refresh_token") or (secretbox.reveal(old["refresh_token"]) if old else "")
+        if not refresh:
+            raise GoogleError("Google didn't return a refresh token. Remove RankScope at myaccount.google.com/permissions and sign in again.")
+        db.execute("INSERT INTO gsc_accounts(user_id, email, refresh_token, access_token, expires, connected) VALUES (?,?,?,?,?,?) "
+                   "ON CONFLICT(user_id, email) DO UPDATE SET refresh_token=excluded.refresh_token, access_token=excluded.access_token, "
+                   "expires=excluded.expires, connected=excluded.connected",
+                   (user_id, email, secretbox.protect(refresh), secretbox.protect(tok["access_token"]),
+                    time.time() + int(tok.get("expires_in", 3600)) - 60, time.time()))
+        _site_acct.clear()
+        return "gsc"
     refresh = tok.get("refresh_token")
     old = db.query_one("SELECT refresh_token FROM google_tokens WHERE user_id=?", (user_id,))
     if not refresh and old:
@@ -122,7 +155,7 @@ def finish_auth(state: str, code: str) -> int:
                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                (user_id, email, secretbox.protect(refresh), secretbox.protect(tok["access_token"]), time.time() + int(tok.get("expires_in", 3600)) - 60,
                 tok.get("scope", ""), time.time()))
-    return user_id
+    return "main"
 
 
 def connection(user_id: int) -> dict | None:
@@ -142,6 +175,45 @@ def disconnect(user_id: int) -> None:
         except httpx.HTTPError:
             pass
     db.execute("DELETE FROM google_tokens WHERE user_id=?", (user_id,))
+
+
+def _gsc_token(user_id: int, acct: int) -> str:
+    row = db.query_one("SELECT * FROM gsc_accounts WHERE id=? AND user_id=?", (acct, user_id))
+    if not row:
+        raise GoogleError("That Search Console sign-in was removed. Sign in again (Search Console → Google accounts).")
+    access = secretbox.reveal(row["access_token"])
+    if access and row["expires"] > time.time():
+        return access
+    cid, sec = client_creds()
+    r = http.post(TOKEN_URL, data={"client_id": cid, "client_secret": sec, "refresh_token": secretbox.reveal(row["refresh_token"]),
+                                   "grant_type": "refresh_token"})
+    tok = r.json()
+    if r.status_code != 200:
+        if tok.get("error") == "invalid_grant":
+            db.execute("DELETE FROM gsc_accounts WHERE id=?", (acct,))
+            _site_acct.clear()
+        raise GoogleError(f"Search Console sign-in for {row['email']} expired. Sign in to it again.")
+    db.execute("UPDATE gsc_accounts SET access_token=?, expires=? WHERE id=?",
+               (secretbox.protect(tok["access_token"]), time.time() + int(tok.get("expires_in", 3600)) - 60, acct))
+    return tok["access_token"]
+
+
+def gsc_accounts(user_id: int) -> list[dict]:
+    main = connection(user_id)
+    out = [{"id": None, "email": main["email"], "main": True}] if main and main["search_console"] else []
+    return out + [{"id": r["id"], "email": r["email"], "main": False, "connected": r["connected"]}
+                  for r in db.query("SELECT id, email, connected FROM gsc_accounts WHERE user_id=? ORDER BY connected", (user_id,))]
+
+
+def gsc_remove(user_id: int, acct: int) -> None:
+    row = db.query_one("SELECT refresh_token FROM gsc_accounts WHERE id=? AND user_id=?", (acct, user_id))
+    if row:
+        try:
+            http.post("https://oauth2.googleapis.com/revoke", data={"token": secretbox.reveal(row["refresh_token"])})
+        except httpx.HTTPError:
+            pass
+    db.execute("DELETE FROM gsc_accounts WHERE id=? AND user_id=?", (acct, user_id))
+    _site_acct.clear()
 
 
 def _token(user_id: int) -> str:
@@ -168,8 +240,9 @@ def _token(user_id: int) -> str:
     return tok["access_token"]
 
 
-def _call(user_id: int, method: str, url: str, **kw):
-    r = http.request(method, url, headers={"Authorization": f"Bearer {_token(user_id)}"}, **kw)
+def _call(user_id: int, method: str, url: str, acct: int | None = None, **kw):
+    tok = _gsc_token(user_id, acct) if acct else _token(user_id)
+    r = http.request(method, url, headers={"Authorization": f"Bearer {tok}"}, **kw)
     if r.status_code >= 400:
         try:
             err = r.json().get("error", {})
@@ -187,17 +260,46 @@ def _call(user_id: int, method: str, url: str, **kw):
 
 # ---- Search Console ------------------------------------------------------------------
 
+_site_acct: dict[tuple[int, str], int | None] = {}
+
+
 def gsc_sites(uid: int) -> list[dict]:
-    d = _call(uid, "GET", f"{GSC}/sites")
-    return sorted(({"site": s["siteUrl"], "permission": s.get("permissionLevel")} for s in d.get("siteEntry", [])
-                   if s.get("permissionLevel") != "siteUnverifiedUser"), key=lambda s: s["site"])
+    """Sites from every Google account signed in for Search Console (the main connection and any extra ones)."""
+    out, errs = {}, []
+    accts = [(None, (connection(uid) or {}).get("email", ""))] if (connection(uid) or {}).get("search_console") else []
+    accts += [(r["id"], r["email"]) for r in db.query("SELECT id, email FROM gsc_accounts WHERE user_id=?", (uid,))]
+    if not accts:
+        raise GoogleError("Sign in to a Google account with Search Console first.")
+    for acct, email in accts:
+        try:
+            d = _call(uid, "GET", f"{GSC}/sites", acct=acct)
+        except GoogleError as e:
+            errs.append(str(e))
+            continue
+        for x in d.get("siteEntry", []):
+            if x.get("permissionLevel") == "siteUnverifiedUser" or x["siteUrl"] in out:
+                continue
+            out[x["siteUrl"]] = {"site": x["siteUrl"], "permission": x.get("permissionLevel"), "account": email}
+            _site_acct[(uid, x["siteUrl"])] = acct
+    if not out and errs:
+        raise GoogleError(errs[0])
+    return sorted(out.values(), key=lambda s: s["site"])
+
+
+def _acct_for(uid: int, site: str) -> int | None:
+    if (uid, site) not in _site_acct:
+        try:
+            gsc_sites(uid)
+        except GoogleError:
+            pass
+    return _site_acct.get((uid, site))
 
 
 def _gsc_query(uid, site, start, end, dims, limit=1000, filters=None):
     body = {"startDate": start, "endDate": end, "dimensions": dims, "rowLimit": limit}
     if filters:
         body["dimensionFilterGroups"] = [{"filters": filters}]
-    d = _call(uid, "POST", f"{GSC}/sites/{quote(site, safe='')}/searchAnalytics/query", json=body)
+    d = _call(uid, "POST", f"{GSC}/sites/{quote(site, safe='')}/searchAnalytics/query", acct=_acct_for(uid, site), json=body)
     return [{**{dim: k for dim, k in zip(dims, r.get("keys", []))}, "clicks": r.get("clicks", 0),
              "impressions": r.get("impressions", 0), "ctr": round(r.get("ctr", 0) * 100, 2),
              "position": round(r.get("position", 0), 1)} for r in d.get("rows", [])]

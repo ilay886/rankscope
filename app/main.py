@@ -2125,9 +2125,21 @@ def admin_settings(body: GoogleSetupIn, user=User):
 
 
 @app.get("/api/google/connect")
-def google_connect(request: Request, user=User):
-    _admin(user)
-    return {"url": google.auth_url(user["id"], _redirect_uri(request))}
+def google_connect(request: Request, purpose: str = "main", user=User):
+    if purpose != "gsc":
+        _admin(user)
+    return {"url": google.auth_url(user["id"], _redirect_uri(request), "gsc" if purpose == "gsc" else "main")}
+
+
+@app.get("/api/google/gsc-accounts")
+def gsc_accounts_list(user=User):
+    return {"items": google.gsc_accounts(user["id"])}
+
+
+@app.delete("/api/google/gsc-accounts/{acct}")
+def gsc_accounts_remove(acct: int, user=User):
+    google.gsc_remove(user["id"], acct)
+    return {"ok": True}
 
 
 @app.get("/oauth/google/callback")
@@ -2135,11 +2147,11 @@ def google_callback(state: str = "", code: str = "", error: str = ""):
     if error:
         return RedirectResponse(f"/#/settings?google=error&msg={error}")
     try:
-        google.finish_auth(state, code)
+        purpose_of_last = google.finish_auth(state, code)
     except google.GoogleError as e:
         from urllib.parse import quote as _q
         return RedirectResponse(f"/#/settings?google=error&msg={_q(str(e))}")
-    return RedirectResponse("/#/connected?google=ok")
+    return RedirectResponse("/#/gsc?added=1" if purpose_of_last == "gsc" else "/#/connected?google=ok")
 
 
 @app.post("/api/google/disconnect")

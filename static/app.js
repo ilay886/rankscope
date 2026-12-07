@@ -690,16 +690,27 @@ views.connected = async (p) => {
 
 // ---------- Search Console ----------
 views.gsc = async (p) => {
-  view.innerHTML = `<h1>Search Console</h1><p class="sub">Your real Google search performance: clicks, impressions, positions and the keywords that are close to page 1.</p><div id="out">${loading()}</div>`;
+  view.innerHTML = `<h1>Search Console</h1><p class="sub">Your real Google search performance: clicks, impressions, positions and the keywords that are close to page 1.</p><div id="gacc"></div><div id="out">${loading()}</div>`;
   const g = await gstatus(true);
-  if (!g.connection) return needGoogle($("#out"), "your Search Console data");
+  let accts = [];
+  try { accts = (await api("/api/google/gsc-accounts")).items; } catch (e) { /* older server */ }
+  const addAcct = async () => { try { location.href = (await api("/api/google/connect?purpose=gsc")).url; } catch (e) { toast(e.message, true); } };
+  $("#gacc").innerHTML = `<div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>Google accounts:</b>
+    ${accts.length ? accts.map((a) => `<span class="chip">${esc(a.email || "Google account")}${a.main ? " (main)" : ` <a href="#" data-rm="${a.id}" title="Sign out of this account" style="margin-left:4px">✕</a>`}</span>`).join("") : '<span class="muted">none yet</span>'}
+    <button class="btn secondary small" id="gAdd">${GLOGO} Sign in to another Google account</button>
+    <span class="muted" style="font-size:12px">Add every account that has a Search Console property (as many as you need). Sites from all of them show below.</span></div>`;
+  $("#gAdd").onclick = addAcct;
+  $("#gacc").querySelectorAll("[data-rm]").forEach((x) => (x.onclick = async (e) => { e.preventDefault(); if (!confirm("Sign out of this Google account in RankScope?")) return;
+    try { await api(`/api/google/gsc-accounts/${x.dataset.rm}`, { method: "DELETE" }); views.gsc(p); } catch (er) { toast(er.message, true); } }));
+  if (p.added) toast("Google account added. Its Search Console sites are in the list now.");
+  if (!g.connection && !accts.length) return needGoogle($("#out"), "your Search Console data");
   let sites;
   try { sites = (await api("/api/gsc/sites")).items; } catch (e) { $("#out").innerHTML = errorBox(e); return; }
-  if (!sites.length) { $("#out").innerHTML = `<div class="card empty">No Search Console properties on <b>${esc(g.connection.email)}</b>. Add your site at <a href="https://search.google.com/search-console" target="_blank" rel="noopener">search.google.com/search-console</a>, then come back.</div>`; return; }
+  if (!sites.length) { $("#out").innerHTML = `<div class="card empty">No Search Console properties on <b>${esc(accts.map((a) => a.email).join(", ") || (g.connection || {}).email || "this account")}</b>. Sign in to the Google account that owns your site above, or add your site at <a href="https://search.google.com/search-console" target="_blank" rel="noopener">search.google.com/search-console</a>, then come back.</div>`; return; }
   const site = p.site || store.get("gscSite", sites[0].site);
   const days = Number(p.days || 28);
   store.set("gscSite", site);
-  $("#out").innerHTML = `<div class="filters"><select id="gs">${sites.map((s) => `<option ${s.site === site ? "selected" : ""}>${esc(s.site)}</option>`).join("")}</select>
+  $("#out").innerHTML = `<div class="filters"><select id="gs">${sites.map((s) => `<option value="${esc(s.site)}" ${s.site === site ? "selected" : ""}>${esc(s.site)}${s.account ? "  ·  " + esc(s.account) : ""}</option>`).join("")}</select>
     <select id="gd">${[7, 28, 90, 180, 365].map((d) => `<option value="${d}" ${d === days ? "selected" : ""}>Last ${d} days</option>`).join("")}</select><span id="gc" class="muted" style="font-size:12px"></span></div><div id="gr">${loading("Loading Search Console…")}</div>`;
   const go = (refresh) => (location.hash = `#/gsc?${qs({ site: $("#gs").value, days: $("#gd").value, ...(refresh ? { r: Date.now() } : {}) })}`);
   $("#gs").onchange = () => go(); $("#gd").onchange = () => go();
