@@ -6,7 +6,9 @@ Engines (free):
 """
 import json
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import ai, db, dfs, free, notify
 
@@ -38,6 +40,16 @@ def _analyse(answer: str, sources: list[dict], brand: list[str], domain: str, co
     return {"mentioned": mentioned or cited, "cited": cited, "competitors": [c for c in competitors if c.split(".")[0].lower() in low]}
 
 
+def _bold_names(text: str) -> list[str]:
+    """Businesses an AI answer recommends usually appear in bold or as link text, in order."""
+    out = []
+    for m in re.finditer(r"\*\*\[?([^*\]\n]{3,60})\]?(?:\([^)]*\))?\*\*|\[([^\]\n]{3,60})\]\(http", text):
+        n = (m.group(1) or m.group(2) or "").strip(" :.")
+        if n and not re.match(r"(?i)(best|top|why|known|note|tip|summary|services|pros|cons|address|phone|website|rating)\b", n) and n not in out:
+            out.append(n)
+    return out[:15]
+
+
 def check(pid: int, user: dict) -> dict:
     p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
     prompts = db.query("SELECT * FROM ai_prompts WHERE project_id=? ORDER BY id LIMIT 15", (pid,))
@@ -47,21 +59,32 @@ def check(pid: int, user: dict) -> dict:
         prompts = db.query("SELECT * FROM ai_prompts WHERE project_id=? ORDER BY id LIMIT 15", (pid,))
     brand = _brand(p)
     comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
-    engines = (["chatgpt", "perplexity"] if dfs.ready() else []) + (["google_ai", "chatbot"] if ai.config()["gemini_key"] else ["chatbot"])
-    done, errors, gfail = 0, [], 0
-    dfail = {"chatgpt": 0, "perplexity": 0}
-    for pr in prompts:
+    # With DataForSEO: real ChatGPT and Perplexity answers with web search. Gemini's free search quota is too small to rely on.
+    engines = (["chatgpt", "perplexity", "chatbot"] if dfs.ready() else ["google_ai", "chatbot"]) if ai.config()["gemini_key"] or dfs.ready() else ["chatbot"]
+    if not ai.config()["gemini_key"]:
+        engines = [e for e in engines if e not in ("google_ai",)]
+    state = {"done": 0, "gfail": 0, "dfail": {"chatgpt": 0, "perplexity": 0}, "engines": engines}
+    errors: list[str] = []
+    lock = threading.Lock()
+
+    def drop(eng):
+        with lock:
+            state["engines"] = [x for x in state["engines"] if x != eng]
+
+    def one(pr):
         answers = {}
-        for eng in engines:
+        for eng in list(state["engines"]):
             try:
                 if eng in ("chatgpt", "perplexity"):
                     try:
                         text, srcs = dfs.llm_answer("chat_gpt" if eng == "chatgpt" else "perplexity", pr["prompt"])
                     except dfs.DFSError as e:
                         errors.append(f"{ENGINES[eng]}: {e}")
-                        dfail[eng] += 1
-                        if dfail[eng] >= 2 or "limit" in str(e).lower() or "funds" in str(e).lower():
-                            engines = [x for x in engines if x != eng]
+                        with lock:
+                            state["dfail"][eng] += 1
+                            n = state["dfail"][eng]
+                        if n >= 2 or "limit" in str(e).lower() or "funds" in str(e).lower():
+                            drop(eng)
                         continue
                     if text:
                         answers[eng] = (text, srcs)
@@ -74,11 +97,15 @@ def check(pid: int, user: dict) -> dict:
             except ai.AIError as e:
                 errors.append(f"{ENGINES[eng]}: {e}")
                 if eng == "google_ai":
-                    gfail += 1
-                    if gfail >= 3 or "quota" in str(e).lower() or "key" in str(e).lower():
-                        engines = [x for x in engines if x != "google_ai"]
+                    with lock:
+                        state["gfail"] += 1
+                        n = state["gfail"]
+                    if n >= 3 or "quota" in str(e).lower() or "key" in str(e).lower():
+                        drop("google_ai")
+                elif "quota" in str(e).lower() or "limit" in str(e).lower():
+                    drop(eng)
         if not answers:
-            continue
+            return
         # one extraction call per prompt: list of businesses/brands recommended, in order + sentiment about ours
         try:
             ex = ai.ask_json("For each answer below, list the businesses/brands/websites it recommends or mentions, in the order they appear, and "
@@ -91,12 +118,19 @@ def check(pid: int, user: dict) -> dict:
             a = _analyse(text, sources, brand, p["domain"], comps)
             info = ex.get(eng, {}) if isinstance(ex, dict) else {}
             brands = [b for b in (info.get("brands") or []) if isinstance(b, str)][:15]
+            if not brands and eng in ("chatgpt", "perplexity"):
+                brands = _bold_names(text)
             rank = next((i + 1 for i, b in enumerate(brands) if any(x in b.lower() for x in brand)), None)
             db.execute("INSERT INTO ai_checks(prompt_id, project_id, engine, ts, mentioned, rank, cited, sentiment, brands, sources, answer) "
                        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                        (pr["id"], pid, eng, time.time(), int(a["mentioned"] or bool(rank)), rank, int(a["cited"]),
                         info.get("sentiment") if a["mentioned"] or rank else None, json.dumps(brands), json.dumps(sources[:12]), text[:12000]))
-            done += 1
+            with lock:
+                state["done"] += 1
+
+    with ThreadPoolExecutor(5) as ex_:
+        list(ex_.map(one, prompts))
+    done = state["done"]
     db.execute("UPDATE projects SET last_ai_check=? WHERE id=?", (time.time(), pid))
     s = summary(pid)
     prev = s["trend"][-2]["share"] if len(s["trend"]) > 1 else None
