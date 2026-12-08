@@ -3006,6 +3006,24 @@ async def aibooster_answers(pid: int, body: BoostAnswersIn, user=User):
     return {"items": await _run(aibooster.answers, pid, user, body.prompt_ids)}
 
 
+@app.get("/api/ai/web-test")
+async def ai_web_test(model: str = "", user=User):
+    """Try one Google-search-grounded answer and report exactly what Gemini says, for troubleshooting AI visibility."""
+    import time as _t
+    t0 = _t.time()
+    def go():
+        meta: dict = {}
+        try:
+            txt = ai._gemini([{"role": "user", "content": "Best roofer near Doylestown, PA?"}], "Answer briefly.", 0.4,
+                             search=True, meta=meta, timeout=60, model_override=model or None)
+            return {"ok": True, "chars": len(txt), "sources": len(meta.get("sources") or []), "model": model or ai.config()["gemini_model"]}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)[:500], "model": model or ai.config()["gemini_model"]}
+    r = await _run(go)
+    r["seconds"] = round(_t.time() - t0, 1)
+    return r
+
+
 @app.post("/api/projects/{pid}/aivis/check")
 async def aivis_check(pid: int, user=User):
     _own("projects", pid, user)
