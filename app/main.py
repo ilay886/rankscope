@@ -1375,16 +1375,39 @@ def local_find(user=User):
         d = json.loads(row["data"])
         have.add((d.get("gbp") or {}).get("location"))
         have.add(d.get("place_id"))
+    hidden = set(_gbp_hidden(user["id"]))
     for l in items:
         l["added"] = l["location"] in have or bool(l.get("place_id") and l["place_id"] in have)
+        l["hidden"] = l["location"] in hidden
     return {"items": items, "accounts": accts, "errors": errors}
+
+
+def _gbp_hidden(uid: int) -> list[str]:
+    row = db.query_one("SELECT value FROM app_settings WHERE key=?", (f"gbp_hidden:{uid}",))
+    try:
+        return json.loads(row["value"]) if row else []
+    except ValueError:
+        return []
+
+
+class GbpHideIn(BaseModel):
+    location: str
+    hidden: bool = True
+
+
+@app.post("/api/local/gbp-hide")
+def local_gbp_hide(body: GbpHideIn, user=User):
+    h = [x for x in _gbp_hidden(user["id"]) if x != body.location] + ([body.location] if body.hidden else [])
+    db.execute("INSERT OR REPLACE INTO app_settings(key, value) VALUES (?,?)", (f"gbp_hidden:{user['id']}", json.dumps(h)))
+    return {"hidden": h}
 
 
 @app.post("/api/local/import-all")
 def local_import_all(user=User):
     """Add every Business Profile from every signed-in Google account that isn't in RankScope yet."""
     errors: list = []
-    items = google.gbp_locations(user["id"], errors)
+    hidden = set(_gbp_hidden(user["id"]))
+    items = [l for l in google.gbp_locations(user["id"], errors) if l["location"] not in hidden]
     added = 0
     for l in items:
         before = db.query_one("SELECT COUNT(*) n FROM local_businesses WHERE user_id=?", (user["id"],))["n"]

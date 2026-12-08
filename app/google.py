@@ -452,7 +452,7 @@ def gbp_locations(uid: int, errors: list | None = None) -> list[dict]:
 def _gbp_locations_for(uid: int, acct: int | None, email: str) -> list[dict]:
     accts = _call(uid, "GET", f"{GBP_ACCOUNTS}/accounts", acct=acct).get("accounts", [])
     out = []
-    mask = "name,title,storefrontAddress,phoneNumbers,websiteUri,categories,profile,metadata,latlng,regularHours"
+    mask = "name,title,storefrontAddress,phoneNumbers,websiteUri,categories,profile,metadata,latlng,regularHours,openInfo"
     for a in accts:
         token = None
         while True:
@@ -474,11 +474,38 @@ def _gbp_locations_for(uid: int, acct: int | None, email: str) -> list[dict]:
                     "category": ((loc.get("categories") or {}).get("primaryCategory") or {}).get("displayName", ""),
                     "description": (loc.get("profile") or {}).get("description", ""),
                     "place_id": (loc.get("metadata") or {}).get("placeId"), "maps_uri": (loc.get("metadata") or {}).get("mapsUri"),
+                    "verified": bool((loc.get("metadata") or {}).get("hasVoiceOfMerchant")),
+                    "open_status": (loc.get("openInfo") or {}).get("status", ""),
                 })
+                if not out[-1]["verified"]:
+                    out[-1]["status"] = _voice_state(uid, acct, loc["name"], out[-1])
             token = d.get("nextPageToken")
             if not token:
                 break
     return out
+
+
+GBP_VERIFY = "https://mybusinessverifications.googleapis.com/v1"
+
+
+def _voice_state(uid: int, acct: int | None, location: str, l: dict) -> str:
+    """Plain-English reason a profile isn't verified (Google's Voice of Merchant state)."""
+    try:
+        v = _call(uid, "GET", f"{GBP_VERIFY}/{location}/VoiceOfMerchantState", acct=acct)
+    except GoogleError:
+        return "Not verified" + ("" if l.get("place_id") else " · not on Google Maps yet")
+    if v.get("resolveOwnershipConflict") is not None:
+        return "Not verified · someone else owns this listing on Google"
+    if v.get("complyWithGuidelines") is not None:
+        why = (v["complyWithGuidelines"] or {}).get("recommendationReason", "")
+        return "Suspended or limited by Google" + (" · " + why.replace("_", " ").lower() if why else "") + " · fix it in Business Profile"
+    if v.get("waitForVoiceOfMerchant") is not None:
+        return "Verification submitted · waiting for Google to review"
+    if (v.get("verify") or {}).get("hasPendingVerification"):
+        return "Verification pending · enter the code (postcard, phone or email) in Business Profile"
+    if v.get("verify") is not None:
+        return "Not verified · start verification in Business Profile"
+    return "Not verified"
 
 
 DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]

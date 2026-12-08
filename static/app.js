@@ -1287,16 +1287,26 @@ views.local = async (p) => {
     const signIn = async () => { try { location.href = (await api("/api/google/connect?purpose=gbp")).url; } catch (e) { toast(e.message, true); } };
     let r;
     try { r = await api("/api/local/find"); } catch (e) { box.innerHTML = errorBox(e) + `<button class="btn secondary small" id="gbIn">${GLOGO} Sign in with Google</button>`; $("#gbIn").onclick = signIn; return; }
-    const todo = r.items.filter((l) => !l.added);
+    const shown = r.items.filter((l) => !l.hidden), hid = r.items.filter((l) => l.hidden);
+    const todo = shown.filter((l) => !l.added);
+    const unv = shown.filter((l) => !l.verified);
     box.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
         ${r.accounts.length ? r.accounts.map((a) => `<span class="chip">${esc(a.email || "Google account")}${a.main ? " (main)" : ` <a href="#" data-rm="${a.id}" title="Sign out of this account">✕</a>`}</span>`).join("") : '<span class="muted">No Google account signed in yet.</span>'}
         <button class="btn secondary small" id="gbIn">${GLOGO} ${r.accounts.length ? "Sign in to another Google account" : "Sign in with Google"}</button></div>
       <p class="muted" style="font-size:12px;margin:0 0 10px">Sign in to every Google account that manages a Business Profile, as many as you need. All their profiles show here with reviews, posts and stats.</p>
       ${r.errors.map((e) => `<div class="muted" style="color:var(--bad);font-size:12px">${esc(e)}</div>`).join("")}
       ${todo.length > 1 ? `<button class="btn" id="gbAll" style="margin-bottom:10px">Import all ${todo.length} profiles</button>` : ""}
-      ${r.items.length ? r.items.map((l, i) => `<div class="place-row"><div class="grow"><b>${esc(l.title)}</b><div class="muted" style="font-size:12px">${esc(l.address || "Service area")} · ${esc(l.category)} · ${esc(l.email || "")}</div></div>
-        ${l.added ? '<span class="muted" style="font-size:12px">✓ added</span>' : `<button class="btn small" data-a="${i}">Add</button>`}</div>`).join("")
-        : r.accounts.length ? '<p class="muted">No Business Profiles on these accounts. Sign in to the Google account that manages them.</p>' : ""}`;
+      ${unv.length ? `<div style="background:#fff4e5;border:1px solid #f5c77e;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px"><b>${unv.length} not verified on Google</b> — they don't show on Google Maps until verified. Open them in <a href="https://business.google.com/locations" target="_blank" rel="noopener">Business Profile</a> to finish.</div>` : ""}
+      ${shown.length ? shown.map((l) => { const i = r.items.indexOf(l); return `<div class="place-row"><div class="grow"><b>${esc(l.title)}</b> ${l.verified ? '<span style="color:var(--good);font-size:12px">✓ Verified</span>' : '<span style="background:#fde2e1;color:#b42318;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:600">Not verified</span>'}
+          <div class="muted" style="font-size:12px">${esc(l.address || "Service area")} · ${esc(l.category)} · ${esc(l.email || "")}</div>
+          ${!l.verified && l.status ? `<div style="font-size:12px;color:#b42318">${esc(l.status)}</div>` : ""}</div>
+        ${l.added ? '<span class="muted" style="font-size:12px">✓ added</span>' : `<button class="btn small" data-a="${i}">Add</button>`}
+        <button class="link-btn" data-hide="${esc(l.location)}" title="Hide from this list">Hide</button></div>`; }).join("")
+        : r.accounts.length && !hid.length ? '<p class="muted">No Business Profiles on these accounts. Sign in to the Google account that manages them.</p>' : ""}
+      ${hid.length ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:13px">${hid.length} hidden</summary>${hid.map((l) => `<div class="place-row"><div class="grow muted">${esc(l.title)} · ${esc(l.address || "Service area")}</div><button class="link-btn" data-unhide="${esc(l.location)}">Show</button></div>`).join("")}</details>` : ""}`;
+    const setHide = async (loc_, h) => { try { await api("/api/local/gbp-hide", { method: "POST", body: { location: loc_, hidden: h } }); loadGbp(); } catch (e) { toast(e.message, true); } };
+    box.querySelectorAll("[data-hide]").forEach((x) => (x.onclick = () => setHide(x.dataset.hide, true)));
+    box.querySelectorAll("[data-unhide]").forEach((x) => (x.onclick = () => setHide(x.dataset.unhide, false)));
     $("#gbIn").onclick = signIn;
     box.querySelectorAll("[data-rm]").forEach((x) => (x.onclick = async (e) => { e.preventDefault(); if (!confirm("Sign out of this Google account in RankScope?")) return;
       try { await api(`/api/local/google-accounts/${x.dataset.rm}`, { method: "DELETE" }); loadGbp(); } catch (er) { toast(er.message, true); } }));
