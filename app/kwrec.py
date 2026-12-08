@@ -27,6 +27,28 @@ def _brand_tokens(domain: str) -> list[str]:
     return [t for t in toks if len(t) >= 4 and not re.fullmatch(GENERIC + "+", t)]
 
 
+STOP = {"near", "best", "with", "from", "your", "what", "does", "much", "cost", "costs", "price", "prices", "average", "free", "quote",
+        "quotes", "company", "companies", "service", "services", "local", "top", "rated", "reviews", "review", "how", "the", "and", "for",
+        "near me", "nearby", "area", "county", "city", "township"}
+
+
+def _words(k: str) -> list[str]:
+    out = []
+    for w in re.findall(r"[a-z]+", k.lower()):
+        if len(w) >= 4 and w not in STOP:
+            out.append(w.rstrip("s") if len(w) > 4 else w)
+    return out
+
+
+def _topic_words(our_keywords: list[str]) -> set[str]:
+    """Words that describe what the site does, from the searches it already shows up for."""
+    from collections import Counter
+    c = Counter(w for k in our_keywords for w in set(_words(k)))
+    if len(our_keywords) < 3:
+        return set()
+    return {w for w, n in c.items() if n >= 2} or set(c)
+
+
 def _branded(kw: str, brands: list[str]) -> bool:
     flat = re.sub(r"[^a-z0-9]", "", kw.lower())
     return any(b in flat for b in brands)
@@ -58,11 +80,14 @@ def recommend(domain: str, competitors: list[str], location: int, language: str 
                 x["ours"], x["ours_url"] = r.get("position"), r.get("url")
             else:
                 x["comps"][s] = r.get("position")
+    topic = _topic_words([r.get("keyword") or "" for r in data[domain]])
     out = []
     for x in kws.values():
         vol = x["volume"] or 0
         if vol < 10:
             continue
+        if topic and x["ours"] is None and not (set(_words(x["keyword"])) & topic):
+            continue  # a competitor's keyword that has nothing to do with what this site is about
         kd = x["kd"] if x["kd"] is not None else 30
         n_comp = sum(1 for p in x["comps"].values() if p and p <= 20)
         ours = x["ours"]
@@ -102,5 +127,8 @@ def recommend(domain: str, competitors: list[str], location: int, language: str 
 def find_competitors(domain: str, location: int, language: str | None = None, n: int = 5) -> list[dict]:
     big = re.compile(r"(google|youtube|facebook|yelp|angi|homeadvisor|houzz|thumbtack|bbb|wikipedia|reddit|amazon|homedepot|lowes|"
                      r"forbes|nerdwallet|bobvila|thisoldhouse|instagram|linkedin|pinterest|nextdoor|yellowpages|mapquest|porch|bark)\.")
-    rows = [r for r in dfs.competitors(domain, location, language, 30) if not big.search(r["domain"] + ".")]
+    me = dfs.domain_overview(domain, location, language).get("keywords") or 0
+    cap = max(20000, me * 40)  # national brands and manufacturers rank for far more than a local competitor
+    rows = [r for r in dfs.competitors(domain, location, language, 40)
+            if not big.search(r["domain"] + ".") and (r.get("keywords") or 0) <= cap]
     return rows[:n]
