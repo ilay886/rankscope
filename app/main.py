@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aibooster, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aibooster, kwrec, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -935,6 +935,35 @@ def list_projects(user=User):
                   "competitors": json.loads(p.get("competitors") or "[]"),
                   "unread": db.query_one("SELECT COUNT(*) n FROM alerts WHERE project_id=? AND is_read=0", (p["id"],))["n"]})
     return {"items": projects}
+
+
+class KwRecIn(BaseModel):
+    domain: str
+    competitors: list[str] = []
+    location: int = DEF_LOC
+    language: str = DEF_LANG
+
+
+@app.post("/api/projects/recommend-keywords")
+async def project_recommend_keywords(body: KwRecIn, user=User):
+    if not dfs.ready():
+        raise HTTPException(400, "Keyword recommendations need DataForSEO. Add it in Settings.")
+    if not body.domain.strip():
+        raise HTTPException(400, "Enter the website first")
+    try:
+        return await _run(kwrec.recommend, body.domain, body.competitors, body.location, body.language)
+    except dfs.DFSError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/projects/find-competitors")
+async def project_find_competitors(body: KwRecIn, user=User):
+    if not dfs.ready():
+        raise HTTPException(400, "Finding competitors needs DataForSEO. Add it in Settings.")
+    try:
+        return {"items": await _run(kwrec.find_competitors, body.domain, body.location, body.language)}
+    except dfs.DFSError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/projects")

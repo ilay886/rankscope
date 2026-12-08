@@ -240,6 +240,41 @@ views.tracking = async (p) => {
           <button class="btn">Create &amp; check rankings</button>
         </form></div>
     </div>`;
+  const recBody = () => ({ domain: $("#pdomain").value.trim(), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  $("#pFindC").onclick = async () => {
+    if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
+    const bt = $("#pFindC"); bt.disabled = true; bt.textContent = "Looking…";
+    try {
+      const r = await api("/api/projects/find-competitors", { method: "POST", body: recBody() });
+      if (!r.items.length) toast("No competitors found for this site yet.", true);
+      else { const cur = recBody().competitors; $("#pcomp").value = [...new Set([...cur, ...r.items.map((x) => x.domain)])].slice(0, 5).join("\n"); toast(`Added ${r.items.length} competitors. Edit the list if needed.`); }
+    } catch (e) { toast(e.message, true); }
+    bt.disabled = false; bt.textContent = "🔍 Find my competitors";
+  };
+  $("#pRec").onclick = async () => {
+    if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
+    const bt = $("#pRec"), out = $("#pRecOut"); bt.disabled = true; bt.textContent = "Scanning your site and competitors…";
+    out.innerHTML = loading("Checking what you and your competitors rank for on Google. About 30 seconds…");
+    try {
+      const r = await api("/api/projects/recommend-keywords", { method: "POST", body: recBody() });
+      if (!r.items.length) { out.innerHTML = `<p class="muted">No keyword data yet for these sites.${r.errors.length ? " " + esc(r.errors.join("; ")) : ""}</p>`; }
+      else {
+        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)" };
+        out.innerHTML = `<div class="card" style="padding:12px;margin:4px 0;max-height:420px;overflow:auto">
+          <p class="muted" style="font-size:12px;margin:0 0 6px">Best ${r.items.length} keywords from ${esc(r.domain)}${r.competitors.length ? " and " + r.competitors.map(esc).join(", ") : ""}. Brand names left out. ${esc(r.note || "")}</p>
+          <table style="font-size:12px"><thead><tr><th></th><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th class="num">You</th><th>Why</th></tr></thead><tbody>
+          ${r.items.map((x, i) => `<tr><td><input type="checkbox" data-k="${i}" ${i < 25 ? "checked" : ""}></td><td><b>${esc(x.keyword)}</b><div style="color:${gc[x.group] || "inherit"};font-size:11px">${esc(x.group)}</div></td>
+            <td class="num">${num(x.volume)}</td><td class="num">${x.kd ?? "—"}</td><td class="num">${x.ours ? "#" + x.ours : "—"}</td><td class="muted">${esc(x.why)}</td></tr>`).join("")}</tbody></table>
+          <button type="button" class="btn small" id="pUse" style="margin-top:8px">Use selected keywords</button></div>`;
+        $("#pUse").onclick = () => {
+          const pick = [...out.querySelectorAll("[data-k]:checked")].map((c) => r.items[Number(c.dataset.k)].keyword);
+          const cur = $("#pkws").value.split("\n").map((x) => x.trim()).filter(Boolean);
+          $("#pkws").value = [...new Set([...cur, ...pick])].join("\n"); toast(`${pick.length} keywords added below.`);
+        };
+      }
+    } catch (e) { out.innerHTML = errorBox(e); }
+    bt.disabled = false; bt.textContent = "✨ Recommend keywords";
+  };
   $("#pf").onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -1565,10 +1600,48 @@ views.projects = async () => {
       <label>Website<input type="text" id="pdomain" placeholder="example.com" required></label>
       <label>Project name<input type="text" id="pname" placeholder="optional"></label>
       <label>Competitors (up to 5, one per line)<textarea id="pcomp" style="min-height:80px" placeholder="competitor1.com&#10;competitor2.co.il"></textarea></label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn secondary small" id="pFindC">🔍 Find my competitors</button>
+        <button type="button" class="btn small" id="pRec">✨ Recommend keywords</button></div>
+      <div id="pRecOut"></div>
       <label>Keywords to track (one per line)<textarea id="pkws" placeholder="coffee beans tel aviv&#10;specialty coffee"></textarea></label>
       <label>Device<select id="pdev"><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select></label>
       <div><button class="btn">Create project</button></div>
       <p class="muted" style="font-size:12px;margin:0">Country: ${esc($("#locSelect").selectedOptions[0]?.text || "")} (change it at the top right).</p></form></div></div>`;
+  const recBody = () => ({ domain: $("#pdomain").value.trim(), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  $("#pFindC").onclick = async () => {
+    if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
+    const bt = $("#pFindC"); bt.disabled = true; bt.textContent = "Looking…";
+    try {
+      const r = await api("/api/projects/find-competitors", { method: "POST", body: recBody() });
+      if (!r.items.length) toast("No competitors found for this site yet.", true);
+      else { const cur = recBody().competitors; $("#pcomp").value = [...new Set([...cur, ...r.items.map((x) => x.domain)])].slice(0, 5).join("\n"); toast(`Added ${r.items.length} competitors. Edit the list if needed.`); }
+    } catch (e) { toast(e.message, true); }
+    bt.disabled = false; bt.textContent = "🔍 Find my competitors";
+  };
+  $("#pRec").onclick = async () => {
+    if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
+    const bt = $("#pRec"), out = $("#pRecOut"); bt.disabled = true; bt.textContent = "Scanning your site and competitors…";
+    out.innerHTML = loading("Checking what you and your competitors rank for on Google. About 30 seconds…");
+    try {
+      const r = await api("/api/projects/recommend-keywords", { method: "POST", body: recBody() });
+      if (!r.items.length) { out.innerHTML = `<p class="muted">No keyword data yet for these sites.${r.errors.length ? " " + esc(r.errors.join("; ")) : ""}</p>`; }
+      else {
+        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)" };
+        out.innerHTML = `<div class="card" style="padding:12px;margin:4px 0;max-height:420px;overflow:auto">
+          <p class="muted" style="font-size:12px;margin:0 0 6px">Best ${r.items.length} keywords from ${esc(r.domain)}${r.competitors.length ? " and " + r.competitors.map(esc).join(", ") : ""}. Brand names left out. ${esc(r.note || "")}</p>
+          <table style="font-size:12px"><thead><tr><th></th><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th class="num">You</th><th>Why</th></tr></thead><tbody>
+          ${r.items.map((x, i) => `<tr><td><input type="checkbox" data-k="${i}" ${i < 25 ? "checked" : ""}></td><td><b>${esc(x.keyword)}</b><div style="color:${gc[x.group] || "inherit"};font-size:11px">${esc(x.group)}</div></td>
+            <td class="num">${num(x.volume)}</td><td class="num">${x.kd ?? "—"}</td><td class="num">${x.ours ? "#" + x.ours : "—"}</td><td class="muted">${esc(x.why)}</td></tr>`).join("")}</tbody></table>
+          <button type="button" class="btn small" id="pUse" style="margin-top:8px">Use selected keywords</button></div>`;
+        $("#pUse").onclick = () => {
+          const pick = [...out.querySelectorAll("[data-k]:checked")].map((c) => r.items[Number(c.dataset.k)].keyword);
+          const cur = $("#pkws").value.split("\n").map((x) => x.trim()).filter(Boolean);
+          $("#pkws").value = [...new Set([...cur, ...pick])].join("\n"); toast(`${pick.length} keywords added below.`);
+        };
+      }
+    } catch (e) { out.innerHTML = errorBox(e); }
+    bt.disabled = false; bt.textContent = "✨ Recommend keywords";
+  };
   $("#pf").onsubmit = async (e) => {
     e.preventDefault();
     try {
