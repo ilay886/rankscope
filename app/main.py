@@ -1365,9 +1365,38 @@ def delete_audit(aid: int, user=User):
 @app.get("/api/local/find")
 def local_find(user=User):
     """Your businesses, straight from your Google Business Profile account."""
-    if not google.connection(user["id"]):
-        raise HTTPException(400, "Connect Google first (Settings → Google) to load your Business Profile.")
-    return {"items": google.gbp_locations(user["id"])}
+    accts = google.gbp_accounts(user["id"])
+    if not accts:
+        return {"items": [], "accounts": [], "errors": []}
+    errors: list = []
+    items = google.gbp_locations(user["id"], errors)
+    have = set()
+    for row in db.query("SELECT id, data FROM local_businesses WHERE user_id=?", (user["id"],)):
+        d = json.loads(row["data"])
+        have.add((d.get("gbp") or {}).get("location"))
+        have.add(d.get("place_id"))
+    for l in items:
+        l["added"] = l["location"] in have or bool(l.get("place_id") and l["place_id"] in have)
+    return {"items": items, "accounts": accts, "errors": errors}
+
+
+@app.post("/api/local/import-all")
+def local_import_all(user=User):
+    """Add every Business Profile from every signed-in Google account that isn't in RankScope yet."""
+    errors: list = []
+    items = google.gbp_locations(user["id"], errors)
+    added = 0
+    for l in items:
+        before = db.query_one("SELECT COUNT(*) n FROM local_businesses WHERE user_id=?", (user["id"],))["n"]
+        local_add(BusinessIn(place=l), user)
+        added += db.query_one("SELECT COUNT(*) n FROM local_businesses WHERE user_id=?", (user["id"],))["n"] - before
+    return {"added": added, "total": len(items), "errors": errors}
+
+
+@app.delete("/api/local/google-accounts/{acct}")
+def local_google_remove(acct: int, user=User):
+    google.gsc_remove(user["id"], acct)
+    return {"ok": True}
 
 
 class BusinessIn(BaseModel):
@@ -1391,7 +1420,7 @@ def local_add(body: BusinessIn, user=User):
         except freeweb.FreeError:
             b["domain"] = ""
     if pl.get("location"):
-        b["gbp"] = {"account": pl.get("account"), "location": pl["location"], "title": b["title"],
+        b["gbp"] = {"account": pl.get("account"), "location": pl["location"], "title": b["title"], "acct": pl.get("acct"),
                     "description": pl.get("description", ""), "place_id": pl.get("place_id")}
     if b["lat"] is None and b["address"]:
         g = freeweb.geocode(f"{b['address']}") or freeweb.geocode(f"{b['title']} {b['address']}")
@@ -1401,6 +1430,9 @@ def local_add(body: BusinessIn, user=User):
         d = json.loads(row["data"])
         if (b.get("gbp") and (d.get("gbp") or {}).get("location") == b["gbp"]["location"]) or \
                 (b["place_id"] and d.get("place_id") == b["place_id"]):
+            if b.get("gbp") and not d.get("gbp"):  # added by hand earlier: link it to its Business Profile now
+                d["gbp"] = b["gbp"]
+                db.execute("UPDATE local_businesses SET data=? WHERE id=?", (json.dumps(d), row["id"]))
             return {"id": row["id"]}
     bid = db.execute("INSERT INTO local_businesses(user_id, title, data, language_code, created) VALUES (?,?,?,?,?)",
                      (user["id"], b["title"], json.dumps(b), body.language, time.time()))
@@ -2137,9 +2169,9 @@ def admin_settings(body: GoogleSetupIn, user=User):
 
 @app.get("/api/google/connect")
 def google_connect(request: Request, purpose: str = "main", user=User):
-    if purpose != "gsc":
+    if purpose not in ("gsc", "gbp"):
         _admin(user)
-    return {"url": google.auth_url(user["id"], _redirect_uri(request), "gsc" if purpose == "gsc" else "main")}
+    return {"url": google.auth_url(user["id"], _redirect_uri(request), purpose if purpose in ("gsc", "gbp") else "main")}
 
 
 @app.get("/api/google/gsc-accounts")
@@ -2162,7 +2194,7 @@ def google_callback(state: str = "", code: str = "", error: str = ""):
     except google.GoogleError as e:
         from urllib.parse import quote as _q
         return RedirectResponse(f"/#/settings?google=error&msg={_q(str(e))}")
-    return RedirectResponse("/#/gsc?added=1" if purpose_of_last == "gsc" else "/#/connected?google=ok")
+    return RedirectResponse({"gsc": "/#/gsc?added=1", "gbp": "/#/local?gadded=1"}.get(purpose_of_last, "/#/connected?google=ok"))
 
 
 @app.post("/api/google/disconnect")

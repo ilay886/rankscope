@@ -46,7 +46,7 @@ def _hours_text(h: dict) -> str:
 
 def _from_google(uid: int, link: dict) -> dict:
     mask = "title,storefrontAddress,serviceArea,phoneNumbers,websiteUri,categories,profile,regularHours"
-    loc = google._call(uid, "GET", f"{google.GBP_INFO}/{link['location']}", params={"readMask": mask})
+    loc = google._lcall(uid, link, "GET", f"{google.GBP_INFO}/{link['location']}", params={"readMask": mask})
     a = loc.get("storefrontAddress") or {}
     cats = loc.get("categories") or {}
     sa = [p.get("placeName", "") for p in ((loc.get("serviceArea") or {}).get("places") or {}).get("placeInfos", [])]

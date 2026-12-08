@@ -1277,18 +1277,40 @@ views.local = async (p) => {
       location.hash = `#/local?id=${x.id}`;
     } catch (err) { toast(err.message, true); }
   };
-  const g = await gstatus(true);
-  if (!g.connection) { $("#gbpList").innerHTML = `<p class="muted" style="margin-top:0">Connect Google to load your businesses (and their reviews, profile and stats) automatically.</p>${g.configured ? `<button class="btn" id="cg2">${GLOGO} Connect Google</button>` : `<a class="btn secondary small" href="#/settings">Set up Google →</a>`}`; if ($("#cg2")) $("#cg2").onclick = connectGoogle; return; }
-  try {
-    const locs = (await api("/api/local/find")).items;
-    $("#gbpList").innerHTML = locs.length ? locs.map((l, i) => `<div class="place-row"><div class="grow"><b>${esc(l.title)}</b><div class="muted" style="font-size:12px">${esc(l.address)} · ${esc(l.category)}</div></div><button class="btn small" data-a="${i}">Add</button></div>`).join("")
-      : `<p class="muted">No Business Profiles on ${esc(g.connection.email)}.</p>`;
-    $("#gbpList").querySelectorAll("[data-a]").forEach((b) => (b.onclick = async () => {
-      const x = await api("/api/local/businesses", { method: "POST", body: { place: locs[Number(b.dataset.a)], ...loc() } });
-      location.hash = `#/local?id=${x.id}`;
+  const loadGbp = async () => {
+    const box = $("#gbpList");
+    box.innerHTML = loading("Loading your Business Profiles from Google…");
+    const signIn = async () => { try { location.href = (await api("/api/google/connect?purpose=gbp")).url; } catch (e) { toast(e.message, true); } };
+    let r;
+    try { r = await api("/api/local/find"); } catch (e) { box.innerHTML = errorBox(e) + `<button class="btn secondary small" id="gbIn">${GLOGO} Sign in with Google</button>`; $("#gbIn").onclick = signIn; return; }
+    const todo = r.items.filter((l) => !l.added);
+    box.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        ${r.accounts.length ? r.accounts.map((a) => `<span class="chip">${esc(a.email || "Google account")}${a.main ? " (main)" : ` <a href="#" data-rm="${a.id}" title="Sign out of this account">✕</a>`}</span>`).join("") : '<span class="muted">No Google account signed in yet.</span>'}
+        <button class="btn secondary small" id="gbIn">${GLOGO} ${r.accounts.length ? "Sign in to another Google account" : "Sign in with Google"}</button></div>
+      <p class="muted" style="font-size:12px;margin:0 0 10px">Sign in to every Google account that manages a Business Profile, as many as you need. All their profiles show here with reviews, posts and stats.</p>
+      ${r.errors.map((e) => `<div class="muted" style="color:var(--bad);font-size:12px">${esc(e)}</div>`).join("")}
+      ${todo.length > 1 ? `<button class="btn" id="gbAll" style="margin-bottom:10px">Import all ${todo.length} profiles</button>` : ""}
+      ${r.items.length ? r.items.map((l, i) => `<div class="place-row"><div class="grow"><b>${esc(l.title)}</b><div class="muted" style="font-size:12px">${esc(l.address || "Service area")} · ${esc(l.category)} · ${esc(l.email || "")}</div></div>
+        ${l.added ? '<span class="muted" style="font-size:12px">✓ added</span>' : `<button class="btn small" data-a="${i}">Add</button>`}</div>`).join("")
+        : r.accounts.length ? '<p class="muted">No Business Profiles on these accounts. Sign in to the Google account that manages them.</p>' : ""}`;
+    $("#gbIn").onclick = signIn;
+    box.querySelectorAll("[data-rm]").forEach((x) => (x.onclick = async (e) => { e.preventDefault(); if (!confirm("Sign out of this Google account in RankScope?")) return;
+      try { await api(`/api/local/google-accounts/${x.dataset.rm}`, { method: "DELETE" }); loadGbp(); } catch (er) { toast(er.message, true); } }));
+    box.querySelectorAll("[data-a]").forEach((bt) => (bt.onclick = async () => {
+      try { const x = await api("/api/local/businesses", { method: "POST", body: { place: r.items[Number(bt.dataset.a)], ...loc() } }); location.hash = `#/local?id=${x.id}`; }
+      catch (e) { toast(e.message, true); }
     }));
-  } catch (e) { $("#gbpList").innerHTML = errorBox(e); }
+    const all = $("#gbAll");
+    if (all) all.onclick = async () => {
+      all.disabled = true; all.textContent = "Importing…";
+      try { const x = await api("/api/local/import-all", { method: "POST", body: {} }); toast(`Imported ${x.added} profiles.`); views.local({}); }
+      catch (e) { toast(e.message, true); all.disabled = false; all.textContent = "Import all"; }
+    };
+  };
+  if (p && p.gadded) toast("Google account added. Its Business Profiles are listed below.");
+  loadGbp();
 };
+
 
 async function trackCard(b) {
   const box = $("#trackBox");

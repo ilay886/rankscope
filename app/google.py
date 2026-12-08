@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS gsc_accounts (
     UNIQUE(user_id, email)
 );
 """
+EXTRA_SCOPES = {"gsc": "openid email https://www.googleapis.com/auth/webmasters.readonly",
+                "gbp": "openid email https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/business.manage"}
 
 # Swappable for tests.
 http = httpx.Client(timeout=60)
@@ -99,10 +101,10 @@ def auth_url(user_id: int, redirect_uri: str, purpose: str = "main") -> str:
         for k in [k for k, v in _states.items() if v[1] < now]:
             _states.pop(k, None)
         _states[state] = (user_id, now + 600, redirect_uri, purpose)
-    if purpose == "gsc":  # an extra Google account, only to read Search Console
+    if purpose in EXTRA_SCOPES:  # an extra Google account: Search Console, or Business Profile + Search Console
         return AUTH_URL + "?" + urlencode({
             "client_id": cid, "redirect_uri": redirect_uri, "response_type": "code",
-            "scope": "openid email https://www.googleapis.com/auth/webmasters.readonly",
+            "scope": EXTRA_SCOPES[purpose],
             "access_type": "offline", "prompt": "select_account consent", "state": state})
     return AUTH_URL + "?" + urlencode({
         "client_id": cid, "redirect_uri": redirect_uri, "response_type": "code", "scope": " ".join(SCOPES + (["https://www.googleapis.com/auth/adwords"] if setting("ads_developer_token") else [])),
@@ -123,7 +125,7 @@ def finish_auth(state: str, code: str) -> str:
     tok = r.json()
     if r.status_code != 200 or "access_token" not in tok:
         raise GoogleError(f"Google sign-in failed: {tok.get('error_description') or tok.get('error') or r.text[:200]}")
-    if purpose == "gsc":
+    if purpose in EXTRA_SCOPES:
         email = ""
         try:
             email = http.get(USERINFO_URL, headers={"Authorization": f"Bearer {tok['access_token']}"}).json().get("email", "")
@@ -133,13 +135,14 @@ def finish_auth(state: str, code: str) -> str:
         refresh = tok.get("refresh_token") or (secretbox.reveal(old["refresh_token"]) if old else "")
         if not refresh:
             raise GoogleError("Google didn't return a refresh token. Remove RankScope at myaccount.google.com/permissions and sign in again.")
-        db.execute("INSERT INTO gsc_accounts(user_id, email, refresh_token, access_token, expires, connected) VALUES (?,?,?,?,?,?) "
+        _ensure_scopes_col()
+        db.execute("INSERT INTO gsc_accounts(user_id, email, refresh_token, access_token, expires, connected, scopes) VALUES (?,?,?,?,?,?,?) "
                    "ON CONFLICT(user_id, email) DO UPDATE SET refresh_token=excluded.refresh_token, access_token=excluded.access_token, "
-                   "expires=excluded.expires, connected=excluded.connected",
+                   "expires=excluded.expires, connected=excluded.connected, scopes=excluded.scopes",
                    (user_id, email, secretbox.protect(refresh), secretbox.protect(tok["access_token"]),
-                    time.time() + int(tok.get("expires_in", 3600)) - 60, time.time()))
+                    time.time() + int(tok.get("expires_in", 3600)) - 60, time.time(), tok.get("scope", "")))
         _site_acct.clear()
-        return "gsc"
+        return purpose
     refresh = tok.get("refresh_token")
     old = db.query_one("SELECT refresh_token FROM google_tokens WHERE user_id=?", (user_id,))
     if not refresh and old:
@@ -175,6 +178,37 @@ def disconnect(user_id: int) -> None:
         except httpx.HTTPError:
             pass
     db.execute("DELETE FROM google_tokens WHERE user_id=?", (user_id,))
+
+
+_scol = False
+
+
+def _ensure_scopes_col() -> None:
+    global _scol
+    if _scol:
+        return
+    cols = {r["name"] for r in db.query("PRAGMA table_info(gsc_accounts)")}
+    if not cols:
+        ensure_schema()
+        cols = {r["name"] for r in db.query("PRAGMA table_info(gsc_accounts)")}
+    if "scopes" not in cols:
+        db.execute("ALTER TABLE gsc_accounts ADD COLUMN scopes TEXT NOT NULL DEFAULT ''")
+    _scol = True
+
+
+def gbp_accounts(user_id: int) -> list[dict]:
+    """Google accounts that can read Business Profiles: the main connection plus every extra sign-in."""
+    _ensure_scopes_col()
+    main = connection(user_id)
+    out = [{"id": None, "email": main["email"], "main": True}] if main and main["business_profile"] else []
+    return out + [{"id": r["id"], "email": r["email"], "main": False}
+                  for r in db.query("SELECT id, email, scopes FROM gsc_accounts WHERE user_id=? ORDER BY connected", (user_id,))
+                  if "business.manage" in (r["scopes"] or "")]
+
+
+def _lcall(uid: int, link: dict | None, method: str, url: str, **kw):
+    """A Business Profile call with the Google account the location was imported from."""
+    return _call(uid, method, url, acct=(link or {}).get("acct"), **kw)
 
 
 def _gsc_token(user_id: int, acct: int) -> str:
@@ -394,8 +428,29 @@ def ga_report(uid: int, prop: str, days: int = 28) -> dict:
 STARS = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "FIVE": 5}
 
 
-def gbp_locations(uid: int) -> list[dict]:
-    accts = _call(uid, "GET", f"{GBP_ACCOUNTS}/accounts").get("accounts", [])
+def gbp_locations(uid: int, errors: list | None = None) -> list[dict]:
+    out = []
+    accts = gbp_accounts(uid)
+    if not accts:
+        raise GoogleError("Sign in to a Google account that manages your Business Profiles first.")
+    for ga in accts:
+        try:
+            out += _gbp_locations_for(uid, ga["id"], ga["email"])
+        except GoogleError as e:
+            if errors is not None:
+                errors.append(f"{ga['email']}: {e}")
+            elif len(accts) == 1:
+                raise
+    seen, uniq = set(), []
+    for l in out:  # the same profile can be managed from two accounts
+        if l["location"] not in seen:
+            seen.add(l["location"])
+            uniq.append(l)
+    return uniq
+
+
+def _gbp_locations_for(uid: int, acct: int | None, email: str) -> list[dict]:
+    accts = _call(uid, "GET", f"{GBP_ACCOUNTS}/accounts", acct=acct).get("accounts", [])
     out = []
     mask = "name,title,storefrontAddress,phoneNumbers,websiteUri,categories,profile,metadata,latlng,regularHours"
     for a in accts:
@@ -404,13 +459,13 @@ def gbp_locations(uid: int) -> list[dict]:
             params = {"readMask": mask, "pageSize": 100}
             if token:
                 params["pageToken"] = token
-            d = _call(uid, "GET", f"{GBP_INFO}/{a['name']}/locations", params=params)
+            d = _call(uid, "GET", f"{GBP_INFO}/{a['name']}/locations", acct=acct, params=params)
             for loc in d.get("locations", []):
                 addr = loc.get("storefrontAddress") or {}
                 cats = loc.get("categories") or {}
                 ll = loc.get("latlng") or {}
                 out.append({
-                    "account": a["name"], "location": loc["name"], "title": loc.get("title", ""),
+                    "account": a["name"], "location": loc["name"], "title": loc.get("title", ""), "acct": acct, "email": email,
                     "lat": ll.get("latitude"), "lng": ll.get("longitude"), "city": addr.get("locality", ""),
                     "additional_categories": [c.get("displayName", "") for c in cats.get("additionalCategories") or []],
                     "hours": _hours(loc.get("regularHours")),
@@ -441,18 +496,18 @@ def _hours(rh: dict | None) -> dict:
 def gbp_details(uid: int, link: dict) -> dict:
     """Everything needed for a profile audit, from the Business Profile APIs (free)."""
     mask = "name,title,storefrontAddress,phoneNumbers,websiteUri,categories,profile,metadata,latlng,regularHours,specialHours,serviceArea,openInfo"
-    loc = _call(uid, "GET", f"{GBP_INFO}/{link['location']}", params={"readMask": mask})
+    loc = _lcall(uid, link, "GET", f"{GBP_INFO}/{link['location']}", params={"readMask": mask})
     try:
-        attrs = _call(uid, "GET", f"{GBP_INFO}/{link['location']}/attributes").get("attributes", [])
+        attrs = _lcall(uid, link, "GET", f"{GBP_INFO}/{link['location']}/attributes").get("attributes", [])
     except GoogleError:
         attrs = []
     try:
-        media = _call(uid, "GET", f"{GBP_V4}/{_v4_path(link)}/media", params={"pageSize": 1})
+        media = _lcall(uid, link, "GET", f"{GBP_V4}/{_v4_path(link)}/media", params={"pageSize": 1})
         photos = media.get("totalMediaItemCount", len(media.get("mediaItems", [])))
     except GoogleError:
         photos = None
     try:
-        rv = _call(uid, "GET", f"{GBP_V4}/{_v4_path(link)}/reviews", params={"pageSize": 1})
+        rv = _lcall(uid, link, "GET", f"{GBP_V4}/{_v4_path(link)}/reviews", params={"pageSize": 1})
         rating, votes = rv.get("averageRating"), rv.get("totalReviewCount", 0)
     except GoogleError:
         rating, votes = None, None
@@ -483,7 +538,7 @@ def gbp_reviews(uid: int, link: dict, limit: int = 200) -> dict:
         params = {"pageSize": 50, "orderBy": "updateTime desc"}
         if token:
             params["pageToken"] = token
-        d = _call(uid, "GET", f"{GBP_V4}/{_v4_path(link)}/reviews", params=params)
+        d = _lcall(uid, link, "GET", f"{GBP_V4}/{_v4_path(link)}/reviews", params=params)
         meta = meta or {"rating": d.get("averageRating"), "count": d.get("totalReviewCount", 0)}
         for r in d.get("reviews", []):
             reply = r.get("reviewReply") or {}
@@ -501,26 +556,26 @@ def gbp_reviews(uid: int, link: dict, limit: int = 200) -> dict:
 
 
 def gbp_reply(uid: int, link: dict, review_id: str, text: str) -> None:
-    _call(uid, "PUT", f"{GBP_V4}/{_v4_path(link)}/reviews/{review_id}/reply", json={"comment": text})
+    _lcall(uid, link, "PUT", f"{GBP_V4}/{_v4_path(link)}/reviews/{review_id}/reply", json={"comment": text})
 
 
 def gbp_delete_reply(uid: int, link: dict, review_id: str) -> None:
-    _call(uid, "DELETE", f"{GBP_V4}/{_v4_path(link)}/reviews/{review_id}/reply")
+    _lcall(uid, link, "DELETE", f"{GBP_V4}/{_v4_path(link)}/reviews/{review_id}/reply")
 
 
 def gbp_post(uid: int, link: dict, summary: str, url: str = "", action: str = "LEARN_MORE", lang: str = "en") -> dict:
     body = {"languageCode": lang, "summary": summary[:1500], "topicType": "STANDARD"}
     if url:
         body["callToAction"] = {"actionType": action, "url": url}
-    return _call(uid, "POST", f"{GBP_V4}/{_v4_path(link)}/localPosts", json=body)
+    return _lcall(uid, link, "POST", f"{GBP_V4}/{_v4_path(link)}/localPosts", json=body)
 
 
-def gbp_delete_post(uid: int, name: str) -> None:
-    _call(uid, "DELETE", f"{GBP_V4}/{name}")
+def gbp_delete_post(uid: int, name: str, link: dict | None = None) -> None:
+    _lcall(uid, link, "DELETE", f"{GBP_V4}/{name}")
 
 
 def gbp_update_description(uid: int, link: dict, text: str) -> None:
-    _call(uid, "PATCH", f"{GBP_INFO}/{link['location']}", params={"updateMask": "profile.description"},
+    _lcall(uid, link, "PATCH", f"{GBP_INFO}/{link['location']}", params={"updateMask": "profile.description"},
           json={"profile": {"description": text}})
 
 
@@ -537,7 +592,7 @@ def gbp_performance(uid: int, link: dict, days: int = 90) -> dict:
     params = [("dailyMetrics", m) for m in PERF_METRICS]
     for k, d in (("start_date", start), ("end_date", end)):
         params += [(f"dailyRange.{k}.year", d.year), (f"dailyRange.{k}.month", d.month), (f"dailyRange.{k}.day", d.day)]
-    data = _call(uid, "GET", f"{GBP_PERF}/{link['location']}:fetchMultiDailyMetricsTimeSeries", params=params)
+    data = _lcall(uid, link, "GET", f"{GBP_PERF}/{link['location']}:fetchMultiDailyMetricsTimeSeries", params=params)
     by_day: dict[str, dict] = {}
     for multi in data.get("multiDailyMetricTimeSeries", []):
         for series in multi.get("dailyMetricTimeSeries", []):

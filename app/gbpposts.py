@@ -177,12 +177,12 @@ def _publish(uid: int, link: dict, text: str, url: str, photo: str) -> dict:
     if photo:
         body["media"] = [{"mediaFormat": "PHOTO", "sourceUrl": photo}]
     try:
-        return google._call(uid, "POST", f"{google.GBP_V4}/{google._v4_path(link)}/localPosts", json=body)
+        return google._lcall(uid, link, "POST", f"{google.GBP_V4}/{google._v4_path(link)}/localPosts", json=body)
     except Exception:  # noqa: BLE001
         if not photo:
             raise
         body.pop("media")  # a photo problem shouldn't cost the whole post
-        return google._call(uid, "POST", f"{google.GBP_V4}/{google._v4_path(link)}/localPosts", json=body)
+        return google._lcall(uid, link, "POST", f"{google.GBP_V4}/{google._v4_path(link)}/localPosts", json=body)
 
 
 def run_due() -> list[dict]:

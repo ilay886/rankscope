@@ -280,7 +280,7 @@ def revert(cid: int, user: dict) -> dict:
         elif ch["kind"] == "review_reply":
             google.gbp_delete_reply(user["id"], ref["link"], ch["target"])
         elif ch["kind"] == "gbp_post" and ref.get("post_name"):
-            google.gbp_delete_post(user["id"], ref["post_name"])
+            google.gbp_delete_post(user["id"], ref["post_name"], ref.get("link"))
         db.execute("UPDATE site_changes SET status='reverted', error=NULL WHERE id=?", (cid,))
     except (cms.CMSError, google.GoogleError) as e:
         db.execute("UPDATE site_changes SET error=? WHERE id=?", (f"Undo failed: {e}"[:500], cid))
