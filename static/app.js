@@ -296,7 +296,7 @@ async function projectView(id) {
   try { pr = await api(`/api/projects/${id}?days=90`); } catch (e) { view.innerHTML = errorBox(e); return; }
   const s = pr.stats;
   view.innerHTML = `<p><a href="#/tracking">← All projects</a></p>
-    <div class="card-head"><div><h1>${esc(pr.name)}</h1><p class="sub" style="margin:0">${esc(pr.domain)} · ${esc(pr.device)} · ${locName(pr.location_code)} · last checked ${ago(pr.last_checked)}</p></div>
+    <div class="card-head"><div><h1>${esc(pr.name)} <a href="#/project?id=${pr.id}&tab=settings" style="font-size:14px;font-weight:500" title="Edit name, keywords, competitors and area">✏️ Edit</a></h1><p class="sub" style="margin:0">${esc(pr.domain)} · ${esc(pr.device)} · ${locName(pr.location_code)} · last checked ${ago(pr.last_checked)}</p></div>
     <div style="display:flex;gap:8px"><button class="btn" id="chk" ${pr.checking ? "disabled" : ""}>${pr.checking ? "Checking…" : "Check now"}</button><button class="btn danger" id="delP">Delete</button></div></div>
     <div class="card section" style="font-size:13px;padding:12px 18px">${pr.source === "google" ? `${GLOGO} <b>Real daily Google positions (top 100)</b> for you and your competitors, via DataForSEO.` : pr.source === "gsc" ? `${GLOGO} <b>Real positions from Google Search Console</b> — free, updated daily (Google's data runs ~2 days behind).`
       : `Positions from a live web search (DuckDuckGo / Bing results, top 30). ${pr.domain ? `If <b>${esc(pr.domain)}</b> is your site, add it to Google Search Console and <a href="#/settings">connect Google</a> to track your exact Google positions instead.` : ""}`}</div>
@@ -1793,6 +1793,8 @@ function projectRankings(pr, el) {
 async function projectSettings(pr, el) {
   el.innerHTML = `<div class="grid g2"><div class="card"><h2>Project</h2><form id="psf" class="form-grid" style="max-width:none">
       <label>Name<input type="text" id="sn" value="${esc(pr.name)}"></label>
+      <label>Keywords to track (one per line)<textarea id="skw" style="min-height:160px">${esc((pr.keywords || []).map((k) => k.keyword).join("\n"))}</textarea>
+        <span class="muted" style="font-size:12px;font-weight:400">Add or delete lines, then Save. Deleting a keyword also deletes its ranking history.</span></label>
       <label>Competitors (up to 5, one per line)<textarea id="sc" style="min-height:100px">${esc(pr.competitors.join("\n"))}</textarea></label>
       <label>Check rankings as someone in<span style="display:flex;gap:6px"><select id="sraK" style="width:auto"><option value="city">City</option><option value="county">County</option><option value="state">State</option><option value="country" ${pr.rank_area ? "" : "selected"}>Whole country</option></select>
         <input type="text" id="sra" list="sraL" value="${esc(pr.rank_area || "")}" autocomplete="off" style="flex:1" ${pr.rank_area ? "" : 'disabled placeholder="Whole country"'}></span>
@@ -1815,6 +1817,13 @@ async function projectSettings(pr, el) {
   $("#psf").onsubmit = async (e) => {
     e.preventDefault();
     try {
+      const want = [...new Set($("#skw").value.split("\n").map((x) => x.trim().toLowerCase()).filter(Boolean))];
+      const have = new Map((pr.keywords || []).map((k) => [k.keyword.toLowerCase(), k.id]));
+      const gone = [...have.keys()].filter((k) => !want.includes(k));
+      if (gone.length && !confirm(`Delete ${gone.length} keyword${gone.length > 1 ? "s" : ""} and ${gone.length > 1 ? "their" : "its"} ranking history?\n\n${gone.slice(0, 10).join("\n")}${gone.length > 10 ? "\n…" : ""}`)) return;
+      for (const k of gone) await api(`/api/projects/${pr.id}/keywords/${have.get(k)}`, { method: "DELETE" });
+      const add = want.filter((k) => !have.has(k));
+      if (add.length) await api(`/api/projects/${pr.id}/keywords`, { method: "POST", body: { keywords: add } });
       await api(`/api/projects/${pr.id}/settings`, { method: "POST", body: { name: $("#sn").value, competitors: $("#sc").value.split(/\n|,/), site_url: $("#su").value, rank_area: $("#sraK").value === "country" ? "" : $("#sra").value,
         ga_property: $("#sga").value, audit_weekly: $("#saw").checked, report_weekly: $("#srw").checked } });
       toast("Saved. New competitors get positions on the next check."); location.hash = `#/project?id=${pr.id}`;
