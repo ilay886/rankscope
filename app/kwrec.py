@@ -11,7 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from . import ai, dfs
 
 GENERIC = r"(roofing|roofers?|exteriors?|construction|contractors?|home|homes|services?|group|company|co|inc|llc|usa|pros?|solutions|remodeling|improvements?)"
-INTENT_W = {"transactional": 1.3, "commercial": 1.25, "navigational": 0.4, "informational": 0.7}
+INTENT_W = {"transactional": 1.3, "commercial": 1.25, "navigational": 0.3, "informational": 0.35}
+HIRE = re.compile(r"\b(near me|contractors?|company|companies|services?|repair|replacement|install(ation|er)?s?|installers?|cost|price|estimate|quote|best|local|roofers?|in [a-z]+)\b")
 
 
 def _brand_tokens(domain: str) -> list[str]:
@@ -102,7 +103,10 @@ def recommend(domain: str, competitors: list[str], location: int, language: str 
             group, why, boost = "Deep in results", f"You're #{ours}. Needs a dedicated page.", 0.6
         else:
             continue
-        score = vol * INTENT_W.get(x["intent"] or "", 0.9) * (1.15 - kd / 100) * boost
+        hire = bool(HIRE.search(x["keyword"]))
+        score = vol * INTENT_W.get(x["intent"] or "", 0.9) * (1.15 - kd / 100) * boost * (1.6 if hire else 1)
+        if x["intent"] == "informational" and not hire:
+            group, why = "Blog idea", why + " People researching, good for an article."
         out.append({**x, "group": group, "why": why, "score": round(score, 1)})
     out.sort(key=lambda x: -x["score"])
     pool = out[:80]
@@ -128,7 +132,7 @@ def find_competitors(domain: str, location: int, language: str | None = None, n:
     big = re.compile(r"(google|youtube|facebook|yelp|angi|homeadvisor|houzz|thumbtack|bbb|wikipedia|reddit|amazon|homedepot|lowes|"
                      r"forbes|nerdwallet|bobvila|thisoldhouse|instagram|linkedin|pinterest|nextdoor|yellowpages|mapquest|porch|bark)\.")
     me = dfs.domain_overview(domain, location, language).get("keywords") or 0
-    cap = max(20000, me * 40)  # national brands and manufacturers rank for far more than a local competitor
+    cap = max(5000, me * 40)  # national brands and manufacturers rank for far more than a local competitor
     rows = [r for r in dfs.competitors(domain, location, language, 40)
             if not big.search(r["domain"] + ".") and (r.get("keywords") or 0) <= cap]
     return rows[:n]

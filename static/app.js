@@ -259,7 +259,7 @@ views.tracking = async (p) => {
       const r = await api("/api/projects/recommend-keywords", { method: "POST", body: recBody() });
       if (!r.items.length) { out.innerHTML = `<p class="muted">No keyword data yet for these sites.${r.errors.length ? " " + esc(r.errors.join("; ")) : ""}</p>`; }
       else {
-        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)" };
+        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)", "Blog idea": "#7c3aed" };
         out.innerHTML = `<div class="card" style="padding:12px;margin:4px 0;max-height:420px;overflow:auto">
           <p class="muted" style="font-size:12px;margin:0 0 6px">Best ${r.items.length} keywords from ${esc(r.domain)}${r.competitors.length ? " and " + r.competitors.map(esc).join(", ") : ""}. Brand names left out. ${esc(r.note || "")}</p>
           <table style="font-size:12px"><thead><tr><th></th><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th class="num">You</th><th>Why</th></tr></thead><tbody>
@@ -1626,7 +1626,7 @@ views.projects = async () => {
       const r = await api("/api/projects/recommend-keywords", { method: "POST", body: recBody() });
       if (!r.items.length) { out.innerHTML = `<p class="muted">No keyword data yet for these sites.${r.errors.length ? " " + esc(r.errors.join("; ")) : ""}</p>`; }
       else {
-        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)" };
+        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)", "Blog idea": "#7c3aed" };
         out.innerHTML = `<div class="card" style="padding:12px;margin:4px 0;max-height:420px;overflow:auto">
           <p class="muted" style="font-size:12px;margin:0 0 6px">Best ${r.items.length} keywords from ${esc(r.domain)}${r.competitors.length ? " and " + r.competitors.map(esc).join(", ") : ""}. Brand names left out. ${esc(r.note || "")}</p>
           <table style="font-size:12px"><thead><tr><th></th><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th class="num">You</th><th>Why</th></tr></thead><tbody>
