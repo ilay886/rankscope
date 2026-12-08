@@ -1471,6 +1471,11 @@ def local_get(bid: int, user=User):
 def local_delete(bid: int, user=User):
     _biz(bid, user)
     db.execute("DELETE FROM local_businesses WHERE id=?", (bid,))
+    for t in ("gbp_posts",):  # tables without a cascade link
+        try:
+            db.execute(f"DELETE FROM {t} WHERE business_id=?", (bid,))
+        except Exception:  # noqa: BLE001 - table may not exist yet
+            pass
     return {"ok": True}
 
 

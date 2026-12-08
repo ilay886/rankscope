@@ -1265,7 +1265,7 @@ views.local = async (p) => {
     ${r.items.length ? `<div class="card" style="margin-bottom:16px"><h2>Your businesses</h2>${r.items.map((b) => `<div class="place-row"><div class="grow"><a href="#/local?id=${b.id}"><b>${esc(b.title)}</b></a>
       <div class="muted" style="font-size:12px">${esc(b.address || "")}${b.gbp ? " · " + GLOGO.replace(/18/g, "12") + " linked" : ""}</div></div>
       ${b.last_scan ? `<div style="text-align:right"><b style="color:${rankColor(Math.round(b.last_scan.avg_rank))}">${b.last_scan.avg_rank}</b><div class="muted" style="font-size:11px">avg. map rank · “${esc(b.last_scan.keyword)}”</div></div>` : ""}
-      <a class="btn secondary small" href="#/local?id=${b.id}">Open</a></div>`).join("")}</div>` : ""}
+      <a class="btn secondary small" href="#/local?id=${b.id}">Open</a> <button class="link-btn" data-del="${b.id}" data-name="${esc(b.title)} · ${esc(b.address || "")}" title="Remove from RankScope" style="color:var(--bad)">Remove</button></div>`).join("")}</div>` : ""}
     <div class="grid g2"><div class="card"><h2>${GLOGO} From your Google Business Profile</h2><div id="gbpList">${loading()}</div></div>
       <div class="card"><h2>Or add a business by hand</h2><form id="mf" class="form-grid" style="max-width:none">
         <label>Business name<input type="text" id="mn" required></label><label>Full address<input type="text" id="ma" placeholder="Street, number, city" required></label>
@@ -1277,6 +1277,10 @@ views.local = async (p) => {
       location.hash = `#/local?id=${x.id}`;
     } catch (err) { toast(err.message, true); }
   };
+  document.querySelectorAll("[data-del]").forEach((x) => (x.onclick = async () => {
+    if (!confirm(`Remove ${x.dataset.name} from RankScope?\n\nThis deletes its map scans, keyword tracking and saved data here. Nothing changes on Google. You can import it again any time.`)) return;
+    try { await api(`/api/local/businesses/${x.dataset.del}`, { method: "DELETE" }); toast("Business removed."); views.local({}); } catch (e) { toast(e.message, true); }
+  }));
   const loadGbp = async () => {
     const box = $("#gbpList");
     box.innerHTML = loading("Loading your Business Profiles from Google…");
