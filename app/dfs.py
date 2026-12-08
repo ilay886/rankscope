@@ -440,3 +440,68 @@ def link_gap(you: str, competitors_: list[str], limit_: int = 200) -> list[dict]
         out.append({"domain": first.get("domain") or it.get("domain"), "rank": first.get("rank"),
                     "links_to": [targets[k] for k in di if k in targets]})
     return out
+
+
+# ---- AI answers (ChatGPT / Perplexity with live web search) through DataForSEO's LLM Responses API -------------
+LLM_PREFER = {"chat_gpt": ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1", "gpt-4o"], "perplexity": ["sonar", "sonar-pro"]}
+
+
+def llm_models(platform: str) -> list[dict]:
+    try:
+        res = _call("GET", f"/ai_optimization/{platform}/llm_responses/models", None, "LLM models", 24 * 7)
+    except DFSError:
+        return []
+    out = []
+    def walk(x):
+        if isinstance(x, dict):
+            if x.get("model_name"):
+                out.append(x)
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(res)
+    return out
+
+
+def _llm_model(platform: str) -> str | None:
+    ms = llm_models(platform)
+    web = [m["model_name"] for m in ms if any(k.startswith("web_search") and v for k, v in m.items())] or [m["model_name"] for m in ms]
+    for want in LLM_PREFER.get(platform, []):
+        hit = next((m for m in web if m == want or m.startswith(want + "-")), None)
+        if hit:
+            return hit
+    return web[0] if web else (LLM_PREFER.get(platform) or [None])[0]
+
+
+def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, list[dict]]:
+    """Ask ChatGPT ('chat_gpt') or Perplexity ('perplexity') with web search on. Returns (answer, [{url, title}])."""
+    task = {"user_prompt": prompt[:500], "web_search": True}
+    m = _llm_model(platform)
+    if m:
+        task["model_name"] = m
+    if platform == "chat_gpt":
+        task["web_search_country_iso_code"] = country
+    res = _call("POST", f"/ai_optimization/{platform}/llm_responses/live", [task], "AI answers (" + platform + ")", 24 * 6)
+    text, srcs = [], []
+    for r in res or []:
+        for it in r.get("items") or []:
+            if it.get("type") not in (None, "message"):
+                continue
+            for s in it.get("sections") or []:
+                if s.get("text"):
+                    text.append(s["text"])
+                for a in s.get("annotations") or []:
+                    if a.get("url"):
+                        srcs.append({"url": a["url"], "title": a.get("title")})
+        for sr in r.get("search_results") or []:
+            if sr.get("url"):
+                srcs.append({"url": sr["url"], "title": sr.get("title")})
+    seen, uniq = set(), []
+    for s in srcs:
+        u = s["url"].split("?utm")[0]
+        if u not in seen:
+            seen.add(u)
+            uniq.append({**s, "url": u})
+    return "\n".join(text).strip(), uniq[:20]

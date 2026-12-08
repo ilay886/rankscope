@@ -3012,6 +3012,13 @@ async def ai_web_test(model: str = "", user=User):
     import time as _t
     t0 = _t.time()
     def go():
+        if model in ("chat_gpt", "perplexity"):
+            try:
+                txt, src = dfs.llm_answer(model, "Best roofer near Doylestown, PA?")
+                return {"ok": True, "chars": len(txt), "sources": len(src), "model": dfs._llm_model(model), "start": txt[:300],
+                        "urls": [x["url"] for x in src[:8]]}
+            except Exception as e:  # noqa: BLE001
+                return {"ok": False, "error": str(e)[:500], "models": [m.get("model_name") for m in dfs.llm_models(model)][:30]}
         meta: dict = {}
         try:
             txt = ai._gemini([{"role": "user", "content": "Best roofer near Doylestown, PA?"}], "Answer briefly.", 0.4,

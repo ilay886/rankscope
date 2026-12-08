@@ -8,9 +8,10 @@ import json
 import re
 import time
 
-from . import ai, db, free, notify
+from . import ai, db, dfs, free, notify
 
-ENGINES = {"google_ai": "Google AI (with search)", "chatbot": "AI chatbot (no browsing)"}
+ENGINES = {"chatgpt": "ChatGPT (with search)", "perplexity": "Perplexity", "google_ai": "Google AI (with search)",
+           "chatbot": "AI chatbot (no browsing)"}
 
 
 def _brand(p: dict) -> list[str]:
@@ -46,12 +47,25 @@ def check(pid: int, user: dict) -> dict:
         prompts = db.query("SELECT * FROM ai_prompts WHERE project_id=? ORDER BY id LIMIT 15", (pid,))
     brand = _brand(p)
     comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
-    engines = ["google_ai", "chatbot"] if ai.config()["gemini_key"] else ["chatbot"]
+    engines = (["chatgpt", "perplexity"] if dfs.ready() else []) + (["google_ai", "chatbot"] if ai.config()["gemini_key"] else ["chatbot"])
     done, errors, gfail = 0, [], 0
+    dfail = {"chatgpt": 0, "perplexity": 0}
     for pr in prompts:
         answers = {}
         for eng in engines:
             try:
+                if eng in ("chatgpt", "perplexity"):
+                    try:
+                        text, srcs = dfs.llm_answer("chat_gpt" if eng == "chatgpt" else "perplexity", pr["prompt"])
+                    except dfs.DFSError as e:
+                        errors.append(f"{ENGINES[eng]}: {e}")
+                        dfail[eng] += 1
+                        if dfail[eng] >= 2 or "limit" in str(e).lower() or "funds" in str(e).lower():
+                            engines = [x for x in engines if x != eng]
+                        continue
+                    if text:
+                        answers[eng] = (text, srcs)
+                    continue
                 if eng == "google_ai":
                     text, meta = ai.ask_web(pr["prompt"])
                     answers[eng] = (text, meta.get("sources", []))

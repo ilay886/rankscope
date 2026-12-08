@@ -275,7 +275,7 @@ async function projectBooster(pr, el) {
     : t.action === "content" ? `<a class="btn secondary small" href="https://${esc(t.domain)}" target="_blank" rel="noopener">Open the page ↗</a>` : `<a class="btn secondary small" href="https://${esc(t.domain)}" target="_blank" rel="noopener">Open ↗</a>`;
   el.innerHTML = intro + `<div class="kpis section">${kpi("AI mentions you", b.share == null ? "–" : b.share + "%", `in ${b.checked} questions checked`, true)}
       ${kpi("Questions you're missing", b.missed, "the AI named someone else")}${kpi("Things to do", b.tasks.filter((t) => t.status !== "done").length, "from the sources the AI used")}
-      ${kpi("Engines checked", b.engines.length, b.engines.map((e) => ({ google_ai: "Google AI", chatbot: "AI chatbot" })[e] || e).join(", ") || "–")}</div>
+      ${kpi("Engines checked", b.engines.length, b.engines.map((e) => ({ chatgpt: "ChatGPT", perplexity: "Perplexity", google_ai: "Google AI", chatbot: "AI chatbot" })[e] || e).join(", ") || "–")}</div>
     <div class="grid g2" style="grid-template-columns:1.6fr 1fr"><div class="card"><div class="card-head"><h2>Your to-do list</h2></div>
       ${b.tasks.length ? b.tasks.map((t, i) => `<div class="check-row"><span class="check-icon ${ST[t.status][1]}">${ICON[t.kind] || "•"}</span><div class="grow" style="min-width:0">
         <b>${esc(t.title)}</b> <span class="muted" style="font-size:12px">· used in ${t.count} answer${t.count > 1 ? "s" : ""} · ${ST[t.status][0]}</span>
