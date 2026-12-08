@@ -508,3 +508,33 @@ def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, li
             seen.add(u)
             uniq.append({**s, "url": u})
     return "\n".join(text).strip(), uniq[:20]
+
+
+# ---- Places to search from (free list from DataForSEO) ------------------------------------------
+_AREAS: dict[str, list[tuple]] = {}
+AREA_TYPES = {"City", "County", "State", "Country", "DMA Region", "Municipality", "Borough", "Region", "Province", "District", "Neighborhood"}
+
+
+def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[dict]:
+    """Cities, counties, states and the country itself, by name. DataForSEO's locations list is free."""
+    iso = (country_iso or "us").lower()
+    if iso not in _AREAS:
+        ck = "dfs|areas|" + iso
+        hit = db.query_one("SELECT created, payload FROM api_cache WHERE key=?", (ck,))
+        if hit and time.time() - hit["created"] < 30 * 86400:
+            rows = [tuple(x) for x in json.loads(hit["payload"])]
+        else:
+            if not ready():
+                raise DFSError("Add your DataForSEO login in Settings first.")
+            r = http.get(BASE + f"/serp/google/locations/{iso}", auth=creds(), timeout=120)
+            res = ((r.json().get("tasks") or [{}])[0] or {}).get("result") or []
+            rows = [(x["location_code"], x["location_name"], x.get("location_type") or "") for x in res
+                    if (x.get("location_type") or "") in AREA_TYPES]
+            db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (ck, time.time(), json.dumps(rows)))
+        _AREAS[iso] = rows
+    ql = q.lower().strip()
+    want = {"city": {"City", "Municipality", "Borough", "Neighborhood"}, "county": {"County", "District"},
+            "state": {"State", "Region", "Province"}, "country": {"Country"}, "dma": {"DMA Region"}}.get(kind.lower(), AREA_TYPES)
+    hits = [x for x in _AREAS[iso] if x[2] in want and (not ql or ql in x[1].lower())]
+    hits.sort(key=lambda x: (not x[1].lower().startswith(ql), len(x[1])))
+    return [{"code": c, "name": n, "type": t} for c, n, t in hits[:limit_]]

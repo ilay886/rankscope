@@ -892,6 +892,7 @@ def delete_list(lid: int, user=User):
 # ---- projects (rank tracking + dashboard) ------------------------------------------------
 
 class ProjectIn(BaseModel):
+    rank_area: str = ""
     name: str = ""
     domain: str
     location: int = DEF_LOC
@@ -967,6 +968,15 @@ async def project_find_competitors(body: KwRecIn, user=User):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/areas")
+async def areas_search(q: str = "", kind: str = "", location: int = DEF_LOC, user=User):
+    iso = next((l["gl"] for l in LOCATIONS if l["code"] == location), "us")
+    try:
+        return {"items": await _run(lambda: dfs.areas(iso, q, kind))}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Couldn't load places: {e}")
+
+
 @app.post("/api/projects")
 async def create_project(body: ProjectIn, user=User):
     d = _domain(body.domain)
@@ -977,6 +987,8 @@ async def create_project(body: ProjectIn, user=User):
         "INSERT INTO projects(name, domain, location_code, language_code, device, created, user_id, competitors) VALUES (?,?,?,?,?,?,?,?)",
         (body.name.strip() or d, d, body.location, body.language, body.device, time.time(), user["id"], json.dumps(comps)),
     )
+    if body.rank_area.strip():
+        db.execute("UPDATE projects SET rank_area=? WHERE id=?", (body.rank_area.strip(), pid))
     if body.keywords and _add_keywords(pid, body.keywords):
         asyncio.get_event_loop().run_in_executor(pool, rank.check_project, pid)
     return {"id": pid}

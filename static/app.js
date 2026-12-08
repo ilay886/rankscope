@@ -242,6 +242,7 @@ views.tracking = async (p) => {
     </div>`;
   const recBody = () => ({ domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
   const ST = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+  areaPicker($("#pareaK"), $("#parea"), $("#pareaL"));
   const areaName = (v) => { const m = (v || "").trim().match(/^(.+?),\s*([A-Za-z]{2})$/); return m && ST[m[2].toUpperCase()] ? `${m[1].trim()},${ST[m[2].toUpperCase()]},United States` : (v || "").trim(); };
   $("#pFindC").onclick = async () => {
     if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
@@ -280,7 +281,7 @@ views.tracking = async (p) => {
   $("#pf").onsubmit = async (e) => {
     e.preventDefault();
     try {
-      const r = await api("/api/projects", { method: "POST", body: { domain: $("#pdomain").value, name: $("#pname").value, device: $("#pdev").value, keywords: $("#pkws").value.split("\n"), ...loc() } });
+      const r = await api("/api/projects", { method: "POST", body: { rank_area: $("#pareaK").value === "country" ? "" : areaName($("#parea").value), domain: $("#pdomain").value, name: $("#pname").value, device: $("#pdev").value, keywords: $("#pkws").value.split("\n"), ...loc() } });
       location.hash = `#/tracking?id=${r.id}`;
     } catch (err) { toast(err.message, true); }
   };
@@ -1595,6 +1596,22 @@ const gauge = (v, label, size = 110) => `<div style="text-align:center"><div cla
 
 // ---------- Projects ----------
 views.tracking = (p) => (p.id ? (location.replace(`#/project?id=${p.id}&tab=rankings`), null) : views.projects(p));
+function areaPicker(kindSel, input, list) {
+  let tmr;
+  const fill = () => {
+    clearTimeout(tmr);
+    if (kindSel.value === "country") { input.value = ""; input.disabled = true; input.placeholder = "Whole country"; return; }
+    input.disabled = false; input.placeholder = { city: "Start typing, e.g. Philadelphia", county: "e.g. Bucks County", state: "e.g. Pennsylvania" }[kindSel.value] || "";
+    const q = input.value.split(",")[0].trim();
+    if (q.length < 2) return;
+    tmr = setTimeout(async () => {
+      try { const r = await api(`/api/areas?q=${encodeURIComponent(q)}&kind=${kindSel.value}&location=${loc().location}`); list.innerHTML = r.items.map((x) => `<option value="${esc(x.name)}">${esc(x.type)}</option>`).join(""); }
+      catch (e) { /* typing still works without suggestions */ }
+    }, 250);
+  };
+  input.addEventListener("input", fill); kindSel.addEventListener("change", () => { input.value = ""; list.innerHTML = ""; fill(); });
+}
+
 views.projects = async () => {
   view.innerHTML = `<h1>Projects</h1><p class="sub">One project per website: rankings vs competitors, Google data, site health, speed, alerts and a weekly report.</p>
     <div class="grid g2" style="grid-template-columns:1.4fr 1fr"><div class="card"><h2>Your projects</h2><div id="plist">${loading()}</div></div>
@@ -1602,7 +1619,9 @@ views.projects = async () => {
       <label>Website<input type="text" id="pdomain" placeholder="example.com" required></label>
       <label>Project name<input type="text" id="pname" placeholder="optional"></label>
       <label>Competitors (up to 5, one per line)<textarea id="pcomp" style="min-height:80px" placeholder="competitor1.com&#10;competitor2.co.il"></textarea></label>
-      <label>Main city (for local businesses)<input type="text" id="parea" placeholder="Philadelphia, PA (optional)"></label>
+      <label>Main area (for local businesses)<span style="display:flex;gap:6px"><select id="pareaK" style="width:auto"><option value="city">City</option><option value="county">County</option><option value="state">State</option><option value="country">Whole country</option></select>
+        <input type="text" id="parea" list="pareaL" placeholder="Start typing, e.g. Philadelphia" autocomplete="off" style="flex:1"></span><datalist id="pareaL"></datalist>
+        <span class="muted" style="font-size:12px;font-weight:400">Optional. Rankings, competitors and keyword ideas use searches from this place.</span></label>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn secondary small" id="pFindC">🔍 Find my competitors</button>
         <button type="button" class="btn small" id="pRec">✨ Recommend keywords</button></div>
       <div id="pRecOut"></div>
@@ -1612,6 +1631,7 @@ views.projects = async () => {
       <p class="muted" style="font-size:12px;margin:0">Country: ${esc($("#locSelect").selectedOptions[0]?.text || "")} (change it at the top right).</p></form></div></div>`;
   const recBody = () => ({ domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
   const ST = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+  areaPicker($("#pareaK"), $("#parea"), $("#pareaL"));
   const areaName = (v) => { const m = (v || "").trim().match(/^(.+?),\s*([A-Za-z]{2})$/); return m && ST[m[2].toUpperCase()] ? `${m[1].trim()},${ST[m[2].toUpperCase()]},United States` : (v || "").trim(); };
   $("#pFindC").onclick = async () => {
     if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
@@ -1650,7 +1670,7 @@ views.projects = async () => {
   $("#pf").onsubmit = async (e) => {
     e.preventDefault();
     try {
-      const r = await api("/api/projects", { method: "POST", body: { domain: $("#pdomain").value, name: $("#pname").value, device: $("#pdev").value,
+      const r = await api("/api/projects", { method: "POST", body: { rank_area: $("#pareaK").value === "country" ? "" : areaName($("#parea").value), domain: $("#pdomain").value, name: $("#pname").value, device: $("#pdev").value,
         keywords: $("#pkws").value.split("\n"), competitors: $("#pcomp").value.split(/\n|,/), ...loc() } });
       location.hash = `#/project?id=${r.id}`;
     } catch (err) { toast(err.message, true); }
@@ -1774,9 +1794,10 @@ async function projectSettings(pr, el) {
   el.innerHTML = `<div class="grid g2"><div class="card"><h2>Project</h2><form id="psf" class="form-grid" style="max-width:none">
       <label>Name<input type="text" id="sn" value="${esc(pr.name)}"></label>
       <label>Competitors (up to 5, one per line)<textarea id="sc" style="min-height:100px">${esc(pr.competitors.join("\n"))}</textarea></label>
-      <label>Check rankings as someone in<input type="text" id="sra" list="sraL" value="${esc(pr.rank_area || "")}" placeholder="Whole country (leave empty)">
-        <datalist id="sraL"><option value="Philadelphia,Pennsylvania,United States"><option value="Doylestown,Pennsylvania,United States"><option value="Bala Cynwyd,Pennsylvania,United States"><option value="Cherry Hill,New Jersey,United States"><option value="New York,New York,United States"><option value="Tel Aviv,Tel Aviv District,Israel"></datalist>
-        <span class="muted" style="font-size:12px;font-weight:400">City, State, Country. Local searches like “roofer near me” differ by city, so set this to your main service area.</span></label>
+      <label>Check rankings as someone in<span style="display:flex;gap:6px"><select id="sraK" style="width:auto"><option value="city">City</option><option value="county">County</option><option value="state">State</option><option value="country" ${pr.rank_area ? "" : "selected"}>Whole country</option></select>
+        <input type="text" id="sra" list="sraL" value="${esc(pr.rank_area || "")}" autocomplete="off" style="flex:1" ${pr.rank_area ? "" : 'disabled placeholder="Whole country"'}></span>
+        <datalist id="sraL"></datalist>
+        <span class="muted" style="font-size:12px;font-weight:400">Pick a city, county or state. Local searches like “roofer near me” differ by place, so set this to your main service area.</span></label>
       <label>Page to audit weekly<input type="text" id="su" value="${esc(pr.site_url || "https://" + pr.domain + "/")}"></label>
       <label>Google Analytics property<select id="sga"><option value="">— none —</option></select></label>
       <label style="flex-direction:row;display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="saw" ${pr.audit_weekly ? "checked" : ""}> Re-audit the site every week and alert me if health drops</label>
@@ -1789,10 +1810,12 @@ async function projectSettings(pr, el) {
       $("#sga").innerHTML += props.map((x) => `<option value="${esc(x.property)}" ${x.property === pr.ga_property ? "selected" : ""}>${esc(x.name)} (${esc(x.account)})</option>`).join("");
     } catch {}
   } else $("#sga").insertAdjacentHTML("afterend", `<span class="muted" style="font-size:12px">Connect Google in Settings to choose.</span>`);
+  areaPicker($("#sraK"), $("#sra"), $("#sraL"));
+  if (pr.rank_area) $("#sraK").value = /county/i.test(pr.rank_area.split(",")[0]) ? "county" : pr.rank_area.split(",").length === 2 ? "state" : "city";
   $("#psf").onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await api(`/api/projects/${pr.id}/settings`, { method: "POST", body: { name: $("#sn").value, competitors: $("#sc").value.split(/\n|,/), site_url: $("#su").value, rank_area: $("#sra").value,
+      await api(`/api/projects/${pr.id}/settings`, { method: "POST", body: { name: $("#sn").value, competitors: $("#sc").value.split(/\n|,/), site_url: $("#su").value, rank_area: $("#sraK").value === "country" ? "" : $("#sra").value,
         ga_property: $("#sga").value, audit_weekly: $("#saw").checked, report_weekly: $("#srw").checked } });
       toast("Saved. New competitors get positions on the next check."); location.hash = `#/project?id=${pr.id}`;
     } catch (err) { toast(err.message, true); }
