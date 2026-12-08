@@ -1688,7 +1688,7 @@ views.project = async (p) => {
   let pr;
   try { pr = await api(`/api/projects/${id}?days=90`); } catch (e) { view.innerHTML = errorBox(e); return; }
   view.innerHTML = `<p><a href="#/projects">← All projects</a></p>
-    <div class="card-head"><div><h1>${esc(pr.name)}</h1><p class="sub" style="margin:0">${esc(pr.domain)} · ${esc(pr.device)} · ${locName(pr.location_code)}${pr.competitors.length ? " · vs " + pr.competitors.map(esc).join(", ") : ""}</p></div>
+    <div class="card-head"><div><h1>${esc(pr.name)} <a href="#/project?id=${pr.id}&tab=settings" style="font-size:14px;font-weight:500" title="Edit name, keywords, competitors and area">✏️ Edit</a></h1><p class="sub" style="margin:0">${esc(pr.domain)} · ${esc(pr.device)} · ${locName(pr.location_code)}${pr.competitors.length ? " · vs " + pr.competitors.map(esc).join(", ") : ""}</p></div>
       <button class="btn" id="chk" ${pr.checking ? "disabled" : ""}>${pr.checking ? "Checking…" : "Check rankings now"}</button></div>
     <div class="tabs section">${PROJECT_TABS.map(([k, l]) => `<a class="tab ${k === tab ? "active" : ""}" href="#/project?id=${id}&tab=${k}">${l}</a>`).join("")}</div><div id="pt"></div>`;
   $("#chk").onclick = async () => { await api(`/api/projects/${id}/check`, { method: "POST" }); toast("Checking rankings — results appear in a minute."); pollProject(id); views.project(p); };
