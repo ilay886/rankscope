@@ -469,7 +469,10 @@ def _llm_model(platform: str) -> str | None:
     ms = llm_models(platform)
     web = [m["model_name"] for m in ms if any(k.startswith("web_search") and v for k, v in m.items())] or [m["model_name"] for m in ms]
     for want in LLM_PREFER.get(platform, []):
-        hit = next((m for m in web if m == want or m.startswith(want + "-")), None)
+        if want in web:
+            return want
+    for want in LLM_PREFER.get(platform, []):
+        hit = next((m for m in web if m.startswith(want + "-") and "reason" not in m), None)
         if hit:
             return hit
     return web[0] if web else (LLM_PREFER.get(platform) or [None])[0]
