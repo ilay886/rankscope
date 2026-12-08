@@ -940,6 +940,7 @@ def list_projects(user=User):
 class KwRecIn(BaseModel):
     domain: str
     competitors: list[str] = []
+    area: str = ""
     location: int = DEF_LOC
     language: str = DEF_LANG
 
@@ -951,7 +952,7 @@ async def project_recommend_keywords(body: KwRecIn, user=User):
     if not body.domain.strip():
         raise HTTPException(400, "Enter the website first")
     try:
-        return await _run(kwrec.recommend, body.domain, body.competitors, body.location, body.language)
+        return await _run(lambda: kwrec.recommend(body.domain, body.competitors, body.location, body.language, 30, body.area.strip()))
     except dfs.DFSError as e:
         raise HTTPException(400, str(e))
 
@@ -961,7 +962,7 @@ async def project_find_competitors(body: KwRecIn, user=User):
     if not dfs.ready():
         raise HTTPException(400, "Finding competitors needs DataForSEO. Add it in Settings.")
     try:
-        return {"items": await _run(kwrec.find_competitors, body.domain, body.location, body.language)}
+        return {"items": await _run(lambda: kwrec.find_competitors(body.domain, body.location, body.language, 5, body.area.strip()))}
     except dfs.DFSError as e:
         raise HTTPException(400, str(e))
 

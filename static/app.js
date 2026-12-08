@@ -240,7 +240,9 @@ views.tracking = async (p) => {
           <button class="btn">Create &amp; check rankings</button>
         </form></div>
     </div>`;
-  const recBody = () => ({ domain: $("#pdomain").value.trim(), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  const recBody = () => ({ domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  const ST = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+  const areaName = (v) => { const m = (v || "").trim().match(/^(.+?),\s*([A-Za-z]{2})$/); return m && ST[m[2].toUpperCase()] ? `${m[1].trim()},${ST[m[2].toUpperCase()]},United States` : (v || "").trim(); };
   $("#pFindC").onclick = async () => {
     if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
     const bt = $("#pFindC"); bt.disabled = true; bt.textContent = "Looking…";
@@ -259,7 +261,7 @@ views.tracking = async (p) => {
       const r = await api("/api/projects/recommend-keywords", { method: "POST", body: recBody() });
       if (!r.items.length) { out.innerHTML = `<p class="muted">No keyword data yet for these sites.${r.errors.length ? " " + esc(r.errors.join("; ")) : ""}</p>`; }
       else {
-        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)", "Blog idea": "#7c3aed" };
+        const gc = { "Local search": "#0f766e", "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)", "Blog idea": "#7c3aed" };
         out.innerHTML = `<div class="card" style="padding:12px;margin:4px 0;max-height:420px;overflow:auto">
           <p class="muted" style="font-size:12px;margin:0 0 6px">Best ${r.items.length} keywords from ${esc(r.domain)}${r.competitors.length ? " and " + r.competitors.map(esc).join(", ") : ""}. Brand names left out. ${esc(r.note || "")}</p>
           <table style="font-size:12px"><thead><tr><th></th><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th class="num">You</th><th>Why</th></tr></thead><tbody>
@@ -1600,6 +1602,7 @@ views.projects = async () => {
       <label>Website<input type="text" id="pdomain" placeholder="example.com" required></label>
       <label>Project name<input type="text" id="pname" placeholder="optional"></label>
       <label>Competitors (up to 5, one per line)<textarea id="pcomp" style="min-height:80px" placeholder="competitor1.com&#10;competitor2.co.il"></textarea></label>
+      <label>Main city (for local businesses)<input type="text" id="parea" placeholder="Philadelphia, PA (optional)"></label>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn secondary small" id="pFindC">🔍 Find my competitors</button>
         <button type="button" class="btn small" id="pRec">✨ Recommend keywords</button></div>
       <div id="pRecOut"></div>
@@ -1607,7 +1610,9 @@ views.projects = async () => {
       <label>Device<select id="pdev"><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select></label>
       <div><button class="btn">Create project</button></div>
       <p class="muted" style="font-size:12px;margin:0">Country: ${esc($("#locSelect").selectedOptions[0]?.text || "")} (change it at the top right).</p></form></div></div>`;
-  const recBody = () => ({ domain: $("#pdomain").value.trim(), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  const recBody = () => ({ domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  const ST = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+  const areaName = (v) => { const m = (v || "").trim().match(/^(.+?),\s*([A-Za-z]{2})$/); return m && ST[m[2].toUpperCase()] ? `${m[1].trim()},${ST[m[2].toUpperCase()]},United States` : (v || "").trim(); };
   $("#pFindC").onclick = async () => {
     if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
     const bt = $("#pFindC"); bt.disabled = true; bt.textContent = "Looking…";
@@ -1626,7 +1631,7 @@ views.projects = async () => {
       const r = await api("/api/projects/recommend-keywords", { method: "POST", body: recBody() });
       if (!r.items.length) { out.innerHTML = `<p class="muted">No keyword data yet for these sites.${r.errors.length ? " " + esc(r.errors.join("; ")) : ""}</p>`; }
       else {
-        const gc = { "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)", "Blog idea": "#7c3aed" };
+        const gc = { "Local search": "#0f766e", "Almost there": "var(--good)", "Competitor gap": "#c2410c", Protect: "#1d4ed8", "Deep in results": "var(--muted)", "Blog idea": "#7c3aed" };
         out.innerHTML = `<div class="card" style="padding:12px;margin:4px 0;max-height:420px;overflow:auto">
           <p class="muted" style="font-size:12px;margin:0 0 6px">Best ${r.items.length} keywords from ${esc(r.domain)}${r.competitors.length ? " and " + r.competitors.map(esc).join(", ") : ""}. Brand names left out. ${esc(r.note || "")}</p>
           <table style="font-size:12px"><thead><tr><th></th><th>Keyword</th><th class="num">Searches/mo</th><th class="num">Difficulty</th><th class="num">You</th><th>Why</th></tr></thead><tbody>
