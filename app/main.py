@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aibooster, kwrec, mydomains, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aibooster, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -971,6 +971,47 @@ async def project_find_competitors(body: KwRecIn, user=User):
 @app.get("/api/mydomains")
 async def mydomains_list(user=User):
     return await _run(lambda: mydomains.listing(user["id"]))
+
+
+def _dfs_run(fn):
+    async def go():
+        if not dfs.ready():
+            raise HTTPException(400, "This tool needs DataForSEO. Add it in Settings.")
+        try:
+            return await _run(fn)
+        except dfs.DFSError as e:
+            raise HTTPException(400, str(e))
+    return go()
+
+
+@app.get("/api/tools/organic")
+async def tool_organic(d: str, location: int = DEF_LOC, language: str = DEF_LANG, user=User):
+    return await _dfs_run(lambda: semtools.organic(d, location, language))
+
+
+@app.get("/api/tools/keyword")
+async def tool_keyword(q: str, location: int = DEF_LOC, language: str = DEF_LANG, user=User):
+    return await _dfs_run(lambda: semtools.overview(q, location, language))
+
+
+@app.get("/api/tools/strategy")
+async def tool_strategy(q: str, location: int = DEF_LOC, language: str = DEF_LANG, user=User):
+    return await _dfs_run(lambda: semtools.strategy(q, location, language))
+
+
+@app.get("/api/tools/topics")
+async def tool_topics(q: str, location: int = DEF_LOC, language: str = DEF_LANG, user=User):
+    return await _dfs_run(lambda: semtools.topics(q, location, language))
+
+
+@app.get("/api/tools/backlink-audit")
+async def tool_blaudit(d: str, user=User):
+    return await _dfs_run(lambda: semtools.backlink_audit(d))
+
+
+@app.get("/api/tools/sensor")
+def tool_sensor(days: int = 30, user=User):
+    return semtools.sensor(user["id"], max(7, min(days, 90)))
 
 
 @app.get("/api/health")

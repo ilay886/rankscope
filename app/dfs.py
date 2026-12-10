@@ -538,3 +538,39 @@ def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[di
     hits = [x for x in _AREAS[iso] if x[2] in want and (not ql or ql in x[1].lower())]
     hits.sort(key=lambda x: (not x[1].lower().startswith(ql), len(x[1])))
     return [{"code": c, "name": n, "type": t} for c, n, t in hits[:limit_]]
+
+
+def ranked_changes(target: str, location: int, language: str | None = None, limit_: int = 1000) -> list[dict]:
+    """Organic rankings with each keyword's previous position (new / up / down), like Semrush's Organic Rankings."""
+    r = _labs("ranked_keywords/live", {"target": target, "location_code": location, "language_code": _lang(location, language), "limit": limit_,
+                                       "order_by": ["ranked_serp_element.serp_item.etv,desc"]}, "Organic rankings")
+    out = []
+    for it in r.get("items") or []:
+        kd_ = it.get("keyword_data") or {}
+        se = (it.get("ranked_serp_element") or {}).get("serp_item") or {}
+        ch = se.get("rank_changes") or {}
+        out.append({**_labs_item(kd_), "position": se.get("rank_group"), "previous": ch.get("previous_rank_absolute"),
+                    "is_new": bool(ch.get("is_new")), "is_up": bool(ch.get("is_up")), "is_down": bool(ch.get("is_down")),
+                    "url": se.get("url"), "traffic": round(se.get("etv") or 0),
+                    "features": ((it.get("ranked_serp_element") or {}).get("serp_item_types") or [])[:6]})
+    return out
+
+
+def keyword_overview(keyword: str, location: int, language: str | None = None) -> dict:
+    r = _labs("keyword_overview/live", {"keywords": [keyword], "location_code": location, "language_code": _lang(location, language),
+                                        "include_serp_info": True}, "Keyword overview", 24 * 7)
+    it = (r.get("items") or [{}])[0] or {}
+    x = _labs_item(it)
+    si = it.get("serp_info") or {}
+    x["serp_features"] = si.get("serp_item_types") or []
+    x["results"] = si.get("se_results_count")
+    x["global_volume"] = None
+    return x
+
+
+def spam_scores(domains: list[str]) -> dict[str, int | None]:
+    doms = [d for d in dict.fromkeys(x.lower() for x in domains if x)][:1000]
+    if not doms:
+        return {}
+    res = _call("POST", "/backlinks/bulk_spam_score/live", [{"targets": doms}], "Backlink audit", 24 * 7)
+    return {(i.get("target") or "").lower(): i.get("spam_score") for i in ((res[0].get("items") if res else None) or [])}

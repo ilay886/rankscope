@@ -1132,6 +1132,111 @@ views.serp = async (p) => {
 
 const drChip = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="chip" title="Domain rating 0-100 (DataForSEO domain rank ÷ 10). Similar to Ahrefs DR, not the same number." style="font-weight:700;background:${v >= 60 ? "#dcfce7" : v >= 30 ? "#fef9c3" : "#f1f5f9"};color:${v >= 60 ? "#166534" : v >= 30 ? "#854d0e" : "#475569"}">${v}</span>`);
 const drCol = { key: "dr", label: "DR", num: true, value: (x) => (x.dr == null ? -1 : x.dr), render: (x) => drChip(x.dr), csv: (x) => (x.dr ?? "") };
+
+views.organic = async (p) => {
+  view.innerHTML = `<h1>Organic Rankings</h1><p class="sub">Every Google search a site ranks for, with its position change: new, improved and declined keywords, and the pages that rank.</p>${searchForm("Enter a domain", p.d, "Analyze")}<div id="out"></div>`;
+  $("#sf").onsubmit = (e) => { e.preventDefault(); location.hash = `#/organic?d=${encodeURIComponent($("#q").value.trim())}`; };
+  if (!p.d) return emptyState("Type a domain to see its organic keywords and position changes.");
+  $("#out").innerHTML = loading("Loading organic rankings…");
+  let r; try { r = await api(`/api/tools/organic?${qs({ d: p.d, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
+  const s = r.summary;
+  $("#out").innerHTML = `<div class="kpis">${kpi("Keywords", fmt(s.total), "ranking in top 100", true)}${kpi("Traffic", fmt(s.traffic), "est. visits / month")}${kpi("Top 3", fmt(s.top3))}${kpi("Top 10", fmt(s.top10))}${kpi("New", fmt(s.new), "since last month")}${kpi("Improved", fmt(s.up))}${kpi("Declined", fmt(s.down))}</div>
+    <div class="card"><div class="tabs"><button class="tab active" data-f="all">All</button><button class="tab" data-f="new">New</button><button class="tab" data-f="up">Improved</button><button class="tab" data-f="down">Declined</button></div><div id="ot"></div></div>`;
+  const t = makeTable($("#ot"), { csv: `${r.target}-organic`, rows: r.items, pageSize: 100, columns: [
+    { key: "keyword", label: "Keyword", render: (x) => `<a href="#/kwoverview?q=${encodeURIComponent(x.keyword)}">${esc(x.keyword)}</a>` },
+    { key: "position", label: "Pos.", num: true },
+    { key: "change", label: "Change", num: true, render: (x) => x.is_new ? '<span class="chip">new</span>' : x.change ? `<span style="color:${x.change > 0 ? "var(--good)" : "var(--bad)"}">${x.change > 0 ? "▲" : "▼"}${Math.abs(x.change)}</span>` : "—" },
+    { key: "volume", label: "Volume", num: true, render: (x) => num(x.volume) },
+    { key: "kd", label: "KD %", num: true, render: (x) => kd(x.kd) },
+    { key: "intent", label: "Intent", render: (x) => intent(x.intent) },
+    { key: "traffic", label: "Traffic", num: true, render: (x) => num(x.traffic) },
+    { key: "cpc", label: "CPC", num: true, render: (x) => (x.cpc == null ? "—" : "$" + x.cpc) },
+    { key: "url", label: "URL", render: (x) => `<a href="${esc(x.url || "")}" target="_blank" rel="noopener" class="muted" style="font-size:12px">${esc((x.url || "").replace(/^https?:\/\/[^/]+/, "") || "/")}</a>` },
+  ] });
+  document.querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => {
+    document.querySelectorAll("[data-f]").forEach((x) => x.classList.toggle("active", x === b));
+    const f = b.dataset.f; t.setRows(r.items.filter((x) => f === "all" || (f === "new" && x.is_new) || (f === "up" && x.is_up && !x.is_new) || (f === "down" && x.is_down)));
+  }));
+};
+
+views.kwoverview = async (p) => {
+  view.innerHTML = `<h1>Keyword Overview</h1><p class="sub">Everything about one keyword: searches, difficulty, cost per click, intent, 12-month trend, who ranks on Google, and related keywords and questions.</p>${searchForm("Enter a keyword", p.q, "Analyze")}<div id="out"></div>`;
+  $("#sf").onsubmit = (e) => { e.preventDefault(); location.hash = `#/kwoverview?q=${encodeURIComponent($("#q").value.trim())}`; };
+  if (!p.q) return emptyState("Type a keyword.");
+  $("#out").innerHTML = loading("Analyzing the keyword…");
+  let r; try { r = await api(`/api/tools/keyword?${qs({ q: p.q, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
+  const tr = r.trend || [];
+  const kdTxt = r.kd == null ? "" : r.kd < 15 ? "Very easy" : r.kd < 30 ? "Easy" : r.kd < 50 ? "Possible" : r.kd < 70 ? "Difficult" : "Very hard";
+  $("#out").innerHTML = `<div class="kpis">${kpi("Volume", fmt(r.volume), "searches / month", true)}${kpi("Keyword difficulty", r.kd ?? "—", kdTxt)}${kpi("CPC", r.cpc == null ? "—" : "$" + r.cpc, "cost per click on Google Ads")}${kpi("Competition", r.competition || "—", "for ads")}${kpi("Intent", r.intent || "—")}${kpi("Results", fmt(r.results), "pages on Google")}</div>
+    <div class="grid g2"><div class="card"><h2>Trend (12 months)</h2><div style="height:160px"><canvas id="kwTr"></canvas></div>
+      <p class="muted" style="font-size:12px">SERP features: ${(r.serp_features || r.features_live || []).map((f) => `<span class="chip">${esc(f.replace(/_/g, " "))}</span>`).join(" ") || "—"}</p></div>
+    <div class="card"><h2>Top 10 on Google</h2>${r.local_pack && r.local_pack.length ? `<p class="muted" style="font-size:12px">Map pack: ${r.local_pack.map((x) => esc(x.title)).join(" · ")}</p>` : ""}
+      <ol style="margin:0;padding-left:18px">${r.serp.map((x) => `<li style="margin:4px 0"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.domain)}</a><div class="muted" style="font-size:11px">${esc(x.domain)}</div></li>`).join("")}</ol></div></div>
+    <div class="grid g2"><div class="card"><h2>Keyword variations</h2><div id="kwV"></div></div><div class="card"><h2>Questions</h2><div id="kwQ"></div></div></div>`;
+  if (window.Chart && tr.length) new Chart($("#kwTr"), { type: "bar", data: { labels: tr.map((_, i) => i + 1), datasets: [{ data: tr, backgroundColor: "#ff642d" }] }, options: { plugins: { legend: { display: false } }, scales: { x: { display: false } }, maintainAspectRatio: false } });
+  const cols = [{ key: "keyword", label: "Keyword", render: (x) => `<a href="#/kwoverview?q=${encodeURIComponent(x.keyword)}">${esc(x.keyword)}</a>` }, { key: "volume", label: "Volume", num: true, render: (x) => num(x.volume) }, { key: "kd", label: "KD %", num: true, render: (x) => kd(x.kd) }];
+  makeTable($("#kwV"), { csv: `${r.keyword}-variations`, rows: r.variations, pageSize: 15, empty: "None found", columns: cols });
+  makeTable($("#kwQ"), { csv: `${r.keyword}-questions`, rows: r.questions, pageSize: 15, empty: "No questions found", columns: cols });
+};
+
+views.strategy = async (p) => {
+  view.innerHTML = `<h1>Keyword Strategy Builder</h1><p class="sub">Type one topic. RankScope gathers up to 1,000 related searches and groups them into topics: one pillar page plus the supporting pages to write, each with its keywords, total searches and difficulty.</p>${searchForm("Enter a topic, e.g. roof repair", p.q, "Build strategy")}<div id="out"></div>`;
+  $("#sf").onsubmit = (e) => { e.preventDefault(); location.hash = `#/strategy?q=${encodeURIComponent($("#q").value.trim())}`; };
+  if (!p.q) return emptyState("Type a topic.");
+  $("#out").innerHTML = loading("Collecting and grouping keywords…");
+  let r; try { r = await api(`/api/tools/strategy?${qs({ q: p.q, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
+  $("#out").innerHTML = `<div class="kpis">${kpi("Keywords", fmt(r.keywords), "found for this topic", true)}${kpi("Total searches", fmt(r.volume), "per month")}${kpi("Topics", r.topics.length, "pages to plan")}${kpi("Pillar page", esc(r.pillar || "—"), "the main page")}</div>
+    <div class="grid g2">${r.topics.map((t, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><h2 style="margin:0">${i === 0 ? "🏛 Pillar: " : ""}${esc(t.name)}</h2><span class="muted" style="font-size:12px">${num(t.volume)} searches · KD ${t.kd ?? "—"} · ${esc(t.intent)}</span></div>
+      <p class="muted" style="font-size:12px;margin:4px 0 8px">${t.keywords} keywords</p>
+      <table style="font-size:12px"><tbody>${t.top.slice(0, 8).map((k) => `<tr><td><a href="#/kwoverview?q=${encodeURIComponent(k.keyword)}">${esc(k.keyword)}</a></td><td class="num">${num(k.volume)}</td><td class="num">${kd(k.kd)}</td></tr>`).join("")}</tbody></table></div>`).join("")}</div>
+    <p><button class="btn secondary small" id="stX">Export all as CSV</button></p>`;
+  $("#stX").onclick = () => exportCsv(`strategy-${r.seed}`, [{ key: "topic", label: "Topic" }, { key: "keyword", label: "Keyword" }, { key: "volume", label: "Volume" }, { key: "kd", label: "KD" }, { key: "intent", label: "Intent" }],
+    r.topics.flatMap((t) => t.top.map((k) => ({ topic: t.name, ...k }))));
+};
+
+views.topics = async (p) => {
+  view.innerHTML = `<h1>Topic Research</h1><p class="sub">Content ideas for a topic: subtopics people search, the questions they ask, and the headlines already ranking on Google.</p>${searchForm("Enter a topic, e.g. siding", p.q, "Get ideas")}<div id="out"></div>`;
+  $("#sf").onsubmit = (e) => { e.preventDefault(); location.hash = `#/topics?q=${encodeURIComponent($("#q").value.trim())}`; };
+  if (!p.q) return emptyState("Type a topic.");
+  $("#out").innerHTML = loading("Finding subtopics, questions and headlines…");
+  let r; try { r = await api(`/api/tools/topics?${qs({ q: p.q, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
+  $("#out").innerHTML = `<div class="grid g2">${r.cards.map((c) => `<div class="card"><h2 style="margin:0 0 4px">${esc(c.name)}</h2><p class="muted" style="font-size:12px;margin:0 0 8px">${num(c.volume)} searches / month · difficulty ${c.kd ?? "—"}</p>
+      ${c.headlines && c.headlines.length ? `<b style="font-size:12px">Headlines ranking now</b><ul style="font-size:12px;margin:4px 0 8px;padding-left:18px">${c.headlines.map((h) => `<li><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a> <span class="muted">${esc(h.domain)}</span></li>`).join("")}</ul>` : ""}
+      ${c.questions.length ? `<b style="font-size:12px">Questions</b><ul style="font-size:12px;margin:4px 0 8px;padding-left:18px">${c.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : ""}
+      <b style="font-size:12px">Related searches</b><div style="margin-top:4px">${c.top.slice(0, 8).map((k) => `<a class="chip" href="#/kwoverview?q=${encodeURIComponent(k.keyword)}">${esc(k.keyword)}</a>`).join(" ")}</div></div>`).join("")}</div>`;
+};
+
+views.blaudit = async (p) => {
+  view.innerHTML = `<h1>Backlink Audit</h1><p class="sub">Checks every site linking to you for spam signals. Toxic links can hurt rankings; download a disavow file for Google if you have many.</p>${searchForm("Enter your domain", p.d, "Audit")}<div id="out"></div>`;
+  $("#sf").onsubmit = (e) => { e.preventDefault(); location.hash = `#/blaudit?d=${encodeURIComponent($("#q").value.trim())}`; };
+  if (!p.d) return emptyState("Type your domain.");
+  $("#out").innerHTML = loading("Checking every linking site…");
+  let r; try { r = await api(`/api/tools/backlink-audit?${qs({ d: p.d })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
+  const lv = { toxic: "var(--bad)", suspicious: "#d97706", ok: "var(--good)" };
+  $("#out").innerHTML = `<div class="kpis">${kpi("Overall toxicity", r.toxicity + "%", r.toxicity >= 30 ? "high: review and disavow" : r.toxicity >= 10 ? "medium" : "low: healthy", true)}${kpi("Linking sites", fmt(r.domains))}${kpi("Toxic", fmt(r.toxic), "spam score 60+")}${kpi("Suspicious", fmt(r.suspicious), "spam score 30–59")}${kpi("Healthy", fmt(r.ok))}</div>
+    <div class="card"><p style="margin:0 0 8px"><button class="btn secondary small" id="dvX" ${r.toxic ? "" : "disabled"}>Download disavow file (${r.toxic} toxic)</button> <span class="muted" style="font-size:12px">Upload it in Google's Disavow Links tool only after reviewing the list. Most small sites never need to.</span></p><div id="bt"></div></div>`;
+  makeTable($("#bt"), { csv: `${r.target}-backlink-audit`, rows: r.items, pageSize: 100, columns: [
+    { key: "domain", label: "Linking site", render: (x) => `<a href="https://${esc(x.domain)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` },
+    { key: "level", label: "Status", render: (x) => `<b style="color:${lv[x.level]}">${x.level}</b>` },
+    { key: "spam", label: "Spam score", num: true, render: (x) => x.spam ?? "—" },
+    { key: "dr", label: "DR", num: true, render: (x) => x.dr ?? "—" },
+    { key: "backlinks", label: "Links to you", num: true, render: (x) => num(x.backlinks) },
+    { key: "first_seen", label: "First seen" },
+  ] });
+  $("#dvX").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([r.disavow], { type: "text/plain" })); a.download = `disavow-${r.target}.txt`; a.click(); };
+};
+
+views.sensor = async () => {
+  view.innerHTML = `<h1>Sensor</h1><p class="sub">How much Google rankings are moving, measured on every keyword you track. A spike on many sites at once usually means a Google update; a spike on one site means something changed there.</p><div id="out">${loading("Measuring…")}</div>`;
+  let r; try { r = await api("/api/tools/sensor?days=30"); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
+  if (!r.days.length) { $("#out").innerHTML = `<div class="card muted">Not enough ranking history yet. Sensor needs at least two days of rank checks.</div>`; return; }
+  const col = (v) => (v >= 8 ? "#d93f3f" : v >= 6 ? "#ff642d" : v >= 3 ? "#f5a623" : "#1a9e5c");
+  $("#out").innerHTML = `<div class="kpis">${kpi("Volatility today", `<span style="color:${col(r.today)}">${r.today}/10</span>`, r.label, true)}${kpi("Keywords measured", fmt(r.keywords), "across your projects")}${kpi("Moved 3+ places today", fmt(r.days.at(-1).moved))}</div>
+    <div class="card"><h2>Last 30 days</h2><div style="height:220px"><canvas id="snC"></canvas></div><p class="muted" style="font-size:12px">0–3 low · 3–6 normal · 6–8 high · 8–10 very high</p></div>`;
+  if (window.Chart) new Chart($("#snC"), { type: "bar", data: { labels: r.days.map((d) => d.date.slice(5)), datasets: [{ data: r.days.map((d) => d.score), backgroundColor: r.days.map((d) => col(d.score)) }] },
+    options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.raw}/10 · avg move ${r.days[c.dataIndex].avg_change} places · ${r.days[c.dataIndex].keywords} keywords` } } }, scales: { y: { min: 0, max: 10 } }, maintainAspectRatio: false } });
+};
+
 views.sitehealth = async () => {
   view.innerHTML = `<h1>All sites health</h1><p class="sub">Every project's automatic site check in one place: site health, Google indexing, mobile speed and Google clicks, with the change since the check before.</p>
     <div class="card"><div id="shT">${loading("Loading…")}</div></div>`;
@@ -2328,3 +2433,16 @@ async function start() {
 }
 start();
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+
+// Semrush-style search bar: a domain or URL opens Domain Overview, anything else opens Keyword Overview.
+document.addEventListener("DOMContentLoaded", () => {
+  const f = document.getElementById("gSearch");
+  if (!f) return;
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const v = document.getElementById("gQ").value.trim();
+    if (!v) return;
+    const isDomain = /^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(v) && !/\s/.test(v);
+    location.hash = isDomain ? `#/overview?d=${encodeURIComponent(v.replace(/^https?:\/\//, "").split("/")[0])}` : `#/kwoverview?q=${encodeURIComponent(v)}`;
+  };
+});
