@@ -116,13 +116,13 @@ def sensor(uid: int, days: int = 30) -> dict:
     for d in by_kw.values():
         ds = sorted(d)
         for a, b in zip(ds, ds[1:]):
-            if d[a] <= 100 or d[b] <= 100:
-                daily[b].append(abs(min(d[b], 101) - min(d[a], 101)))
+            if d[a] <= 20 and d[b] <= 20:  # like Semrush Sensor: only first-two-page results, where moves are real
+                daily[b].append(abs(d[b] - d[a]))
     out = []
     for day in sorted(daily)[-days:]:
         ch = daily[day]
         avg = sum(ch) / len(ch)
-        out.append({"date": day, "score": round(min(10, avg / 1.5), 1), "avg_change": round(avg, 1), "keywords": len(ch),
+        out.append({"date": day, "score": round(min(10, avg * 2), 1), "avg_change": round(avg, 1), "keywords": len(ch),
                     "moved": sum(c >= 3 for c in ch)})
     cur = out[-1]["score"] if out else None
     label = None if cur is None else "Very high" if cur >= 8 else "High" if cur >= 6 else "Normal" if cur >= 3 else "Low"
