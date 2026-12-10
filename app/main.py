@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import ai, aibooster, kwrec, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aibooster, kwrec, mydomains, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -966,6 +966,41 @@ async def project_find_competitors(body: KwRecIn, user=User):
         return {"items": await _run(lambda: kwrec.find_competitors(body.domain, body.location, body.language, 5, body.area.strip()))}
     except dfs.DFSError as e:
         raise HTTPException(400, str(e))
+
+
+@app.get("/api/mydomains")
+async def mydomains_list(user=User):
+    return await _run(lambda: mydomains.listing(user["id"]))
+
+
+@app.post("/api/mydomains/refresh")
+async def mydomains_refresh(user=User):
+    if not dfs.ready():
+        raise HTTPException(400, "Backlink counts need DataForSEO. Add it in Settings.")
+    try:
+        return await _run(lambda: mydomains.refresh(user["id"]))
+    except dfs.DFSError as e:
+        raise HTTPException(400, str(e))
+
+
+class MyDomainIn(BaseModel):
+    domain: str
+    hidden: bool = True
+
+
+@app.post("/api/mydomains/add")
+def mydomains_add(body: MyDomainIn, user=User):
+    try:
+        mydomains.add(user["id"], body.domain)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/mydomains/hide")
+def mydomains_hide(body: MyDomainIn, user=User):
+    mydomains.hide(user["id"], body.domain, body.hidden)
+    return {"ok": True}
 
 
 @app.get("/api/areas")

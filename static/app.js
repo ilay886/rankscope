@@ -1132,6 +1132,41 @@ views.serp = async (p) => {
 
 const drChip = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="chip" title="Domain rating 0-100 (DataForSEO domain rank ÷ 10). Similar to Ahrefs DR, not the same number." style="font-weight:700;background:${v >= 60 ? "#dcfce7" : v >= 30 ? "#fef9c3" : "#f1f5f9"};color:${v >= 60 ? "#166534" : v >= 30 ? "#854d0e" : "#475569"}">${v}</span>`);
 const drCol = { key: "dr", label: "DR", num: true, value: (x) => (x.dr == null ? -1 : x.dr), render: (x) => drChip(x.dr), csv: (x) => (x.dr ?? "") };
+views.mydomains = async () => {
+  view.innerHTML = `<h1>My domains</h1><p class="sub">Every site you own in one list, with how many backlinks and linking websites each has. Links between your own sites are counted apart, because Google doesn't treat them as votes.</p>
+    <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <button class="btn" id="mdR">↻ Update backlink counts</button>
+      <form id="mdA" style="display:flex;gap:6px"><input type="text" id="mdD" placeholder="Add a domain, e.g. mysite.com" style="width:240px"><button class="btn secondary small">Add</button></form>
+      <span class="muted" style="font-size:12px">Domains come from Search Console, your projects and Local SEO automatically. Updating costs a few cents in DataForSEO.</span></div>
+      <div id="mdT">${loading("Loading your domains…")}</div><div id="mdH"></div></div>`;
+  const draw = (r) => {
+    const anyData = r.items.some((x) => x.updated);
+    makeTable($("#mdT"), { csv: "my-domains", rows: r.items, pageSize: 100, empty: "No domains yet. Connect Search Console or add one above.", columns: [
+      { key: "domain", label: "Domain", render: (x) => `<b>${esc(x.domain)}</b><div class="muted" style="font-size:11px">${x.sources.map(esc).join(" · ")}</div>`, nofilter: true },
+      { key: "referring_domains", label: "Linking websites", num: true, render: (x) => (x.referring_domains == null ? "—" : num(x.referring_domains)) },
+      { key: "backlinks", label: "Backlinks", num: true, render: (x) => (x.backlinks == null ? "—" : num(x.backlinks)) },
+      { key: "outside_domains", label: "Outside sites", num: true, render: (x) => (x.outside_domains == null ? "—" : `<b>${num(x.outside_domains)}</b>`) },
+      { key: "own_links", label: "From your own sites", num: true, render: (x) => (x.own_sites && x.own_sites.length ? `<span style="color:#b45309" title="${esc(x.own_sites.join(", "))}">${num(x.own_links)} links from ${x.own_sites.length} of your sites</span>` : x.updated ? "0" : "—") },
+      { key: "dr", label: "DR", num: true, render: (x) => (x.dr ?? "—") },
+      { key: "top", label: "Top linking sites", nofilter: true, value: (x) => (x.top || []).length, render: (x) => (x.top || []).slice(0, 4).map((t) => `<span class="chip" style="${t.own ? "opacity:.6" : ""}">${esc(t.domain)}</span>`).join(" ") || '<span class="muted">—</span>' },
+      { key: "act", label: "", nofilter: true, render: (x) => `<a class="btn secondary small" href="#/backlinks?d=${encodeURIComponent(x.domain)}">Details</a> <button class="link-btn" data-hide="${esc(x.domain)}">Hide</button>` },
+    ] });
+    if (!anyData && r.items.length) $("#mdT").insertAdjacentHTML("afterbegin", '<p class="muted" style="font-size:13px">Click <b>Update backlink counts</b> to fill in the numbers.</p>');
+    $("#mdH").innerHTML = r.hidden.length ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:13px">${r.hidden.length} hidden</summary>${r.hidden.map((d) => `<div class="place-row"><div class="grow muted">${esc(d)}</div><button class="link-btn" data-unhide="${esc(d)}">Show</button></div>`).join("")}</details>` : "";
+    document.querySelectorAll("[data-hide]").forEach((b) => (b.onclick = () => setH(b.dataset.hide, true)));
+    document.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => setH(b.dataset.unhide, false)));
+  };
+  const load = async () => { try { draw(await api("/api/mydomains")); } catch (e) { $("#mdT").innerHTML = errorBox(e); } };
+  const setH = async (d, h) => { try { await api("/api/mydomains/hide", { method: "POST", body: { domain: d, hidden: h } }); load(); } catch (e) { toast(e.message, true); } };
+  $("#mdR").onclick = async () => {
+    const b = $("#mdR"); b.disabled = true; b.textContent = "Counting backlinks…";
+    try { draw(await api("/api/mydomains/refresh", { method: "POST", body: {} })); toast("Backlink counts updated."); } catch (e) { toast(e.message, true); }
+    b.disabled = false; b.textContent = "↻ Update backlink counts";
+  };
+  $("#mdA").onsubmit = async (e) => { e.preventDefault(); try { await api("/api/mydomains/add", { method: "POST", body: { domain: $("#mdD").value } }); $("#mdD").value = ""; load(); } catch (er) { toast(er.message, true); } };
+  load();
+};
+
 views.backlinks = async (p) => {
   view.innerHTML = `<h1>Backlinks</h1><p class="sub">Your sites: real backlinks from Bing Webmaster Tools. Any site: web pages that mention it — great link prospects.</p>${searchForm("Enter a domain", p.d)}<div id="out"></div>`;
   $("#sf").onsubmit = (e) => { e.preventDefault(); location.hash = `#/backlinks?d=${encodeURIComponent($("#q").value.trim())}`; };
