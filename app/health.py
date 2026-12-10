@@ -2,12 +2,29 @@
 with one summary alert comparing each number to the last check."""
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import time
 
 from . import audit, config, db, google, notify, tech
 
 DAY = 86400
+_slots = threading.Semaphore(2)  # audits and index checks are heavy: two sites at a time
+RETRY_H = 6  # a check cut off by a restart runs again after this many hours
+
+
+def mark_started(p: dict) -> None:
+    db.execute("UPDATE projects SET last_health=? WHERE id=?", (time.time() - p["health_every"] * DAY + RETRY_H * 3600, p["id"]))
+
+
+def _start_audit(url: str, uid: int) -> int:
+    from . import jobs
+    async def go():
+        return audit.start_audit(url, config.AUDIT_MAX_PAGES, uid)
+    if jobs._main_loop:  # audits run on the web server's event loop
+        return asyncio.run_coroutine_threadsafe(go(), jobs._main_loop).result(60)
+    return audit.start_audit(url, config.AUDIT_MAX_PAGES, uid)
 
 
 def due(now: float) -> list[dict]:
@@ -40,6 +57,13 @@ def _wait(sql: str, args: tuple, ok: str, minutes: int) -> dict | None:
 
 
 def run(p: dict) -> dict:
+    with _slots:
+        out = _run(p)
+    db.execute("UPDATE projects SET last_health=? WHERE id=?", (time.time(), p["id"]))
+    return out
+
+
+def _run(p: dict) -> dict:
     uid, dom = p["user_id"], p["domain"]
     url = p.get("site_url") or f"https://{dom}/"
     out: dict = {"errors": []}
@@ -48,7 +72,7 @@ def run(p: dict) -> dict:
     prev_ix = db.query_one("SELECT results FROM index_checks WHERE user_id=? AND site=? AND status='done' ORDER BY id DESC LIMIT 1", (uid, site)) if site else None
     prev_sp = db.query_one("SELECT data FROM speed_tests WHERE user_id=? AND url LIKE ? AND strategy='mobile' ORDER BY id DESC LIMIT 1", (uid, f"%{dom}%"))
     # start the slow ones together
-    aid = audit.start_audit(url, config.AUDIT_MAX_PAGES, uid)
+    aid = _start_audit(url, uid)
     cid = None
     if site:
         try:

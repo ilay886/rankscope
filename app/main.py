@@ -978,7 +978,7 @@ def project_health_now(pid: int, user=User):
     p = _own("projects", pid, user)
     import threading
     from . import health
-    db.execute("UPDATE projects SET last_health=? WHERE id=?", (time.time(), pid))
+    health.mark_started(p)
     threading.Thread(target=health.run, args=(p,), daemon=True).start()
     return {"ok": True}
 

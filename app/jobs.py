@@ -77,8 +77,8 @@ def run_due() -> None:
             health.run(p)
         except Exception as e:  # noqa: BLE001
             print(f"[health] {p['domain']}: {e}")
-    for p in health.due(now)[:3]:  # a few at a time; each runs in the background (audit + indexing take a while)
-        db.execute("UPDATE projects SET last_health=? WHERE id=?", (now, p["id"]))
+    for p in health.due(now)[:4]:  # each runs in the background (audit + indexing take a while); two at a time
+        health.mark_started(p)
         threading.Thread(target=_health, args=(p,), daemon=True).start()
     for p in db.query("SELECT * FROM projects WHERE report_weekly=1"):
         if p["last_report"] and now - p["last_report"] < WEEK:
