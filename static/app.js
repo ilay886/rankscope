@@ -1132,6 +1132,26 @@ views.serp = async (p) => {
 
 const drChip = (v) => (v == null ? '<span class="muted">—</span>' : `<span class="chip" title="Domain rating 0-100 (DataForSEO domain rank ÷ 10). Similar to Ahrefs DR, not the same number." style="font-weight:700;background:${v >= 60 ? "#dcfce7" : v >= 30 ? "#fef9c3" : "#f1f5f9"};color:${v >= 60 ? "#166534" : v >= 30 ? "#854d0e" : "#475569"}">${v}</span>`);
 const drCol = { key: "dr", label: "DR", num: true, value: (x) => (x.dr == null ? -1 : x.dr), render: (x) => drChip(x.dr), csv: (x) => (x.dr ?? "") };
+views.sitehealth = async () => {
+  view.innerHTML = `<h1>All sites health</h1><p class="sub">Every project's automatic site check in one place: site health, Google indexing, mobile speed and Google clicks, with the change since the check before.</p>
+    <div class="card"><div id="shT">${loading("Loading…")}</div></div>`;
+  let r;
+  try { r = await api("/api/health"); } catch (e) { $("#shT").innerHTML = errorBox(e); return; }
+  const delta = (a, b, up = true) => { if (a == null || b == null || a === b) return ""; const d = a - b, good = (d > 0) === up; return ` <span style="font-size:11px;color:${good ? "var(--good)" : "var(--bad)"}">${d > 0 ? "▲" : "▼"}${Math.abs(Math.round(d * 10) / 10)}</span>`; };
+  const hc = (h) => (h == null ? "var(--muted)" : h >= 80 ? "var(--good)" : h >= 50 ? "#d97706" : "var(--bad)");
+  makeTable($("#shT"), { csv: "all-sites-health", rows: r.items, pageSize: 100, empty: "No projects yet.", columns: [
+    { key: "domain", label: "Site", nofilter: true, render: (x) => `<a href="#/project?id=${x.id}"><b>${esc(x.domain)}</b></a><div class="muted" style="font-size:11px">${esc(x.name)}</div>` },
+    { key: "health", label: "Site health", num: true, value: (x) => x.last?.health ?? -1, render: (x) => x.last?.health == null ? "—" : `<a href="#/audit?id=${x.last.audit_id}" style="color:${hc(x.last.health)};font-weight:700">${x.last.health}</a>${delta(x.last.health, x.prev?.health)}<div class="muted" style="font-size:11px">${x.last.audit_errors ?? 0} errors</div>` },
+    { key: "indexed", label: "Indexed in Google", num: true, value: (x) => (x.last?.checked ? x.last.indexed / x.last.checked : -1), render: (x) => x.last?.checked ? `<b>${x.last.indexed}</b> of ${x.last.checked}${delta(x.last.indexed, x.prev?.indexed)}<div class="muted" style="font-size:11px">${Math.round((100 * x.last.indexed) / x.last.checked)}%</div>` : `<span class="muted" style="font-size:12px">${x.last ? "Not in Search Console" : "—"}</span>` },
+    { key: "speed", label: "Mobile speed", num: true, value: (x) => x.last?.speed ?? -1, render: (x) => x.last?.speed == null ? '<span class="muted">—</span>' : `<span style="color:${hc(x.last.speed)};font-weight:600">${x.last.speed}</span>${delta(x.last.speed, x.prev?.speed)}` },
+    { key: "clicks", label: "Google clicks (28d)", num: true, value: (x) => x.last?.clicks ?? -1, render: (x) => x.last?.clicks == null ? "—" : `${num(x.last.clicks)}${delta(x.last.clicks, x.last.clicks_prev)}<div class="muted" style="font-size:11px">${num(x.last.impressions || 0)} impressions</div>` },
+    { key: "when", label: "Checked", value: (x) => x.last?.ts || 0, render: (x) => x.last ? `${ago(x.last.ts)}<div class="muted" style="font-size:11px">${x.next ? "next " + new Date(x.next * 1000).toLocaleDateString() : "automatic check off"}</div>` : '<span class="muted">not yet</span>' },
+    { key: "act", label: "", nofilter: true, render: (x) => `<button class="btn secondary small" data-now="${x.id}">Check now</button>` },
+  ] });
+  if (r.items.some((x) => x.last && x.last.speed == null)) $("#shT").insertAdjacentHTML("beforeend", '<p class="muted" style="font-size:12px;margin-top:8px">Mobile speed needs a free Google API key in Settings → Page Speed.</p>');
+  document.querySelectorAll("[data-now]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api(`/api/projects/${b.dataset.now}/health-now`, { method: "POST", body: {} }); b.textContent = "Running…"; toast("Check started. Results in 5–30 minutes."); } catch (e) { toast(e.message, true); b.disabled = false; } }));
+};
+
 views.mydomains = async () => {
   view.innerHTML = `<h1>My domains</h1><p class="sub">Every site you own in one list, with how many backlinks and linking websites each has. Links between your own sites are counted apart, because Google doesn't treat them as votes.</p>
     <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">

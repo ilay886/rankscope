@@ -125,6 +125,49 @@ def _run(p: dict) -> dict:
     if out.get("clicks") is not None:
         lines.append(f"Google clicks (28 days): {out['clicks']}{ch(out['clicks'], out.get('clicks_prev'))} · {out.get('impressions') or 0} impressions")
     lines += out["errors"]
+    hist = []
+    try:
+        hist = (json.loads(p.get("health_data") or "{}").get("history") or [])[-11:]
+    except ValueError:
+        pass
+    snap = {k: out.get(k) for k in ("health", "audit_errors", "indexed", "checked", "speed", "clicks", "impressions", "clicks_prev")}
+    snap.update({"ts": time.time(), "audit_id": aid, "site": site, "problems": out["errors"]})
+    db.execute("UPDATE projects SET health_data=? WHERE id=?", (json.dumps({"last": snap, "history": hist + [snap]}), p["id"]))
     every = p["health_every"]
     notify.alert(uid, "health", f"Site check for {dom}: every {every} days", "\n".join(lines), f"#/project?id={p['id']}", p["id"])
     return out
+
+
+def overview(uid: int) -> list[dict]:
+    rows = []
+    for p in db.query("SELECT id, name, domain, health_every, last_health, health_data FROM projects WHERE user_id=? ORDER BY name", (uid,)):
+        d = json.loads(p["health_data"] or "{}") or _from_alert(uid, p["id"])
+        hist = d.get("history") or []
+        last, prev = (hist[-1] if hist else None), (hist[-2] if len(hist) > 1 else None)
+        rows.append({"id": p["id"], "name": p["name"], "domain": p["domain"], "every": p["health_every"], "last": last, "prev": prev,
+                     "next": (last["ts"] + p["health_every"] * DAY) if last and p["health_every"] else None,
+                     "trend": [{"ts": h["ts"], "health": h.get("health"), "indexed": h.get("indexed"), "clicks": h.get("clicks")} for h in hist]})
+    return rows
+
+
+def _from_alert(uid: int, pid: int) -> dict:
+    """Checks that ran before results were saved: read the numbers back from their alert."""
+    import re
+    a = db.query_one("SELECT ts, body FROM alerts WHERE user_id=? AND project_id=? AND kind='health' ORDER BY ts DESC LIMIT 1", (uid, pid))
+    if not a:
+        return {}
+    b = a["body"]
+
+    def g(rx, cast=int):
+        m = re.search(rx, b)
+        return cast(m.group(1).replace(",", "")) if m else None
+    au = db.query_one("SELECT id FROM audits WHERE user_id=? AND status='done' AND created<=? AND start_url LIKE "
+                      "(SELECT '%' || domain || '%' FROM projects WHERE id=?) ORDER BY id DESC LIMIT 1", (uid, a["ts"], pid))
+    snap = {"ts": a["ts"], "health": g(r"Site health: (\d+)"), "audit_errors": g(r"· (\d+) errors"), "indexed": g(r"Indexed in Google: (\d+) of"),
+            "checked": g(r"Indexed in Google: \d+ of (\d+)"), "speed": g(r"Mobile speed: (\d+)"), "clicks": g(r"clicks \(28 days\): ([\d,]+)"),
+            "impressions": g(r"· ([\d,]+) impressions"), "audit_id": au["id"] if au else None}
+    m = re.search(r"clicks \(28 days\): ([\d,]+) \(([▲▼])(\d+)", b)
+    if m:
+        n, d = int(m.group(1).replace(",", "")), int(m.group(3))
+        snap["clicks_prev"] = n - d if m.group(2) == "▲" else n + d
+    return {"history": [snap]}

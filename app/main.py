@@ -973,6 +973,12 @@ async def mydomains_list(user=User):
     return await _run(lambda: mydomains.listing(user["id"]))
 
 
+@app.get("/api/health")
+def health_overview(user=User):
+    from . import health
+    return {"items": health.overview(user["id"])}
+
+
 @app.post("/api/projects/{pid}/health-now")
 def project_health_now(pid: int, user=User):
     p = _own("projects", pid, user)

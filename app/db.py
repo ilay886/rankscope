@@ -328,6 +328,7 @@ MIGRATIONS = [
     ("users", "last_login", "REAL"),
     ("projects", "health_every", "INTEGER NOT NULL DEFAULT 14"),
     ("projects", "last_health", "REAL"),
+    ("projects", "health_data", "TEXT"),
 ]
 
 
