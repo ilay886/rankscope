@@ -973,6 +973,16 @@ async def mydomains_list(user=User):
     return await _run(lambda: mydomains.listing(user["id"]))
 
 
+@app.post("/api/projects/{pid}/health-now")
+def project_health_now(pid: int, user=User):
+    p = _own("projects", pid, user)
+    import threading
+    from . import health
+    db.execute("UPDATE projects SET last_health=? WHERE id=?", (time.time(), pid))
+    threading.Thread(target=health.run, args=(p,), daemon=True).start()
+    return {"ok": True}
+
+
 @app.post("/api/mydomains/refresh")
 async def mydomains_refresh(user=User):
     if not dfs.ready():
@@ -1037,6 +1047,7 @@ class ProjectUpdateIn(BaseModel):
     report_weekly: bool | None = None
     site_url: str | None = None
     rank_area: str | None = None
+    health_every: int | None = None
 
 
 @app.post("/api/projects/{pid}/settings")
@@ -1050,6 +1061,8 @@ def update_project(pid: int, body: ProjectUpdateIn, user=User):
         db.execute("UPDATE projects SET ga_property=? WHERE id=?", (body.ga_property or None, pid))
     if body.audit_weekly is not None:
         db.execute("UPDATE projects SET audit_weekly=? WHERE id=?", (1 if body.audit_weekly else 0, pid))
+    if body.health_every is not None:
+        db.execute("UPDATE projects SET health_every=? WHERE id=?", (max(0, min(int(body.health_every), 90)), pid))
     if body.report_weekly is not None:
         db.execute("UPDATE projects SET report_weekly=? WHERE id=?", (1 if body.report_weekly else 0, pid))
     if body.site_url is not None:

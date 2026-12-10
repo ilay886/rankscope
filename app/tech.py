@@ -14,7 +14,7 @@ _pool = ThreadPoolExecutor(max_workers=2)
 # ---- Index Checker --------------------------------------------------------------------
 
 def inspect_url(uid: int, site: str, url: str) -> dict:
-    d = google._call(uid, "POST", INSPECT, json={"inspectionUrl": url, "siteUrl": site, "languageCode": "en-US"})
+    d = google._call(uid, "POST", INSPECT, acct=google._acct_for(uid, site), json={"inspectionUrl": url, "siteUrl": site, "languageCode": "en-US"})
     r = d.get("inspectionResult", {})
     ix = r.get("indexStatusResult", {})
     return {

@@ -1837,6 +1837,8 @@ async function projectSettings(pr, el) {
         <span class="muted" style="font-size:12px;font-weight:400">Pick a city, county or state. Local searches like “roofer near me” differ by place, so set this to your main service area.</span></label>
       <label>Page to audit weekly<input type="text" id="su" value="${esc(pr.site_url || "https://" + pr.domain + "/")}"></label>
       <label>Google Analytics property<select id="sga"><option value="">— none —</option></select></label>
+      <label>Automatic site check (site health, Google indexing, mobile speed, Search Console traffic)<select id="she">${[[14, "Every 2 weeks"], [7, "Every week"], [30, "Every month"], [0, "Off"]].map(([v, l]) => `<option value="${v}" ${Number(pr.health_every ?? 14) === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <span class="muted" style="font-size:12px;font-weight:400">${pr.last_health ? "Last check " + ago(pr.last_health) + ". " : ""}You get one alert with every number and what changed since the last check. <a href="#" id="sheNow">Run it now</a></span></label>
       <label style="flex-direction:row;display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="saw" ${pr.audit_weekly ? "checked" : ""}> Re-audit the site every week and alert me if health drops</label>
       <label style="flex-direction:row;display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="srw" ${pr.report_weekly ? "checked" : ""}> Create a weekly report${STATUS.email ? " and email it to me" : ""}</label>
       <div><button class="btn">Save</button></div></form></div>
@@ -1847,6 +1849,7 @@ async function projectSettings(pr, el) {
       $("#sga").innerHTML += props.map((x) => `<option value="${esc(x.property)}" ${x.property === pr.ga_property ? "selected" : ""}>${esc(x.name)} (${esc(x.account)})</option>`).join("");
     } catch {}
   } else $("#sga").insertAdjacentHTML("afterend", `<span class="muted" style="font-size:12px">Connect Google in Settings to choose.</span>`);
+  $("#sheNow").onclick = async (e) => { e.preventDefault(); try { await api(`/api/projects/${pr.id}/health-now`, { method: "POST", body: {} }); toast("Site check started. It takes 5–30 minutes; the dashboard and an alert show the results."); } catch (er) { toast(er.message, true); } };
   areaPicker($("#sraK"), $("#sra"), $("#sraL"));
   if (pr.rank_area) $("#sraK").value = /county/i.test(pr.rank_area.split(",")[0]) ? "county" : pr.rank_area.split(",").length === 2 ? "state" : "city";
   $("#psf").onsubmit = async (e) => {
@@ -1859,7 +1862,7 @@ async function projectSettings(pr, el) {
       for (const k of gone) await api(`/api/projects/${pr.id}/keywords/${have.get(k)}`, { method: "DELETE" });
       const add = want.filter((k) => !have.has(k));
       if (add.length) await api(`/api/projects/${pr.id}/keywords`, { method: "POST", body: { keywords: add } });
-      await api(`/api/projects/${pr.id}/settings`, { method: "POST", body: { name: $("#sn").value, competitors: $("#sc").value.split(/\n|,/), site_url: $("#su").value, rank_area: $("#sraK").value === "country" ? "" : $("#sra").value,
+      await api(`/api/projects/${pr.id}/settings`, { method: "POST", body: { name: $("#sn").value, competitors: $("#sc").value.split(/\n|,/), site_url: $("#su").value, rank_area: $("#sraK").value === "country" ? "" : $("#sra").value, health_every: Number($("#she").value),
         ga_property: $("#sga").value, audit_weekly: $("#saw").checked, report_weekly: $("#srw").checked } });
       toast("Saved. New competitors get positions on the next check."); location.hash = `#/project?id=${pr.id}`;
     } catch (err) { toast(err.message, true); }

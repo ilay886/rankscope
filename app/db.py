@@ -326,6 +326,8 @@ MIGRATIONS = [
     ("projects", "rank_area", "TEXT"),
     ("rank_history", "pack", "INTEGER"),
     ("users", "last_login", "REAL"),
+    ("projects", "health_every", "INTEGER NOT NULL DEFAULT 14"),
+    ("projects", "last_health", "REAL"),
 ]
 
 
