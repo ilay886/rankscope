@@ -798,6 +798,18 @@ def backlinks(domain: str, location: int = DEF_LOC, user=User):
     return out
 
 
+@app.get("/api/backlinks/changes")
+async def backlink_changes(domain: str, days: int = Query(90, ge=14, le=365), user=User):
+    """New and lost backlinks (DataForSEO Backlinks)."""
+    d = _domain(domain)
+    if not dfs.ready():
+        raise HTTPException(400, "New and lost backlinks need DataForSEO (Settings).")
+    try:
+        return {"domain": d, **await _run(dfs.new_lost, d, days)}
+    except dfs.DFSError as e:
+        raise HTTPException(400, str(e))
+
+
 class LinkGapIn(BaseModel):
     domain: str
     competitors: list[str] = Field(min_length=1, max_length=4)
@@ -3313,6 +3325,23 @@ class DomainsIn(BaseModel):
     domains: list[str] = Field(default_factory=list, max_length=100)
 
 
+@app.get("/api/projects/{pid}/aibrand")
+async def ai_brand_get(pid: int, user=User):
+    _own("projects", pid, user)
+    return {**await _run(aigap.brand_cached, pid), "ai": ai.ready()}
+
+
+@app.post("/api/projects/{pid}/aibrand")
+async def ai_brand_run(pid: int, user=User):
+    _own("projects", pid, user)
+    if not ai.ready():
+        raise HTTPException(400, "Turn on the free AI in Settings first.")
+    try:
+        return {**await _run(aigap.brand_performance, pid), "ai": True}
+    except ai.AIError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/projects/{pid}/aisites/links")
 async def ai_sites_to_links(pid: int, body: DomainsIn, user=User):
     _own("projects", pid, user)
@@ -3333,7 +3362,7 @@ async def ai_web_test(model: str = "", user=User):
     import time as _t
     t0 = _t.time()
     def go():
-        if model in ("chat_gpt", "perplexity"):
+        if model in dfs.LLM_PLATFORMS:
             try:
                 txt, src = dfs.llm_answer(model, "Best roofer near Doylestown, PA?")
                 return {"ok": True, "chars": len(txt), "sources": len(src), "model": dfs._llm_model(model), "start": txt[:300],

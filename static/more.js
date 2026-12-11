@@ -56,8 +56,11 @@ async function projectAIVis(pr, el) {
   const has = s.prompts.some((x) => Object.keys(x.results).length);
   el.innerHTML = `${s.ai ? "" : `<div class="card ai-setup-note" style="margin-bottom:16px"><b>AI Visibility uses the free AI.</b> <a href="#/settings?ai=1">Turn it on in Settings</a>.</div>`}
     ${s.provider === "ollama" ? `<div class="card vol-note">With Ollama, RankScope checks the AI's own knowledge only. Switch to Google Gemini in Settings to also check Google's AI answers with live search.</div>` : ""}
-    <div class="kpis">${kpi("AI share of voice", s.share != null ? s.share + "%" : "—", "of AI answers mention you", true)}
-      ${Object.entries(ENG).map(([k, l]) => kpi(l, s.by_engine[k] ? s.by_engine[k].share + "%" : "—", s.by_engine[k] ? `${s.by_engine[k].cited} answers link to your site` : "")).join("")}
+    <div class="kpis">${s.score != null ? `<div class="card kpi" title="Average over every AI answer: named at all (40), how high in the list (up to 30), links to your site (20), tone (±10). Not named = 0."><div class="label">AI visibility score</div>
+        <div class="value accent">${s.score}<span style="font-size:14px;color:var(--ink-3)">/100</span></div><div class="note"><span class="chip ${s.score >= 50 ? "transactional" : s.score >= 25 ? "warning" : ""}">${esc(s.score_label)}</span>${s.trend.length > 1 && s.trend[s.trend.length - 2].score != null ? ` ${s.score - s.trend[s.trend.length - 2].score >= 0 ? "▲" : "▼"} ${Math.abs(s.score - s.trend[s.trend.length - 2].score)} vs last check` : ""}</div></div>` : ""}
+      ${kpi("AI share of voice", s.share != null ? s.share + "%" : "—", "of AI answers mention you", true)}
+      ${Object.entries(ENG).filter(([k]) => s.by_engine[k]).map(([k, l]) => kpi(l, s.by_engine[k].share + "%", `score ${s.by_engine[k].score} · ${s.by_engine[k].cited} link to your site`)).join("")}
+      ${s.sentiment && (s.sentiment.positive + s.sentiment.neutral + s.sentiment.negative) ? kpi("Tone when named", `${s.sentiment.positive}👍 ${s.sentiment.neutral}😐 ${s.sentiment.negative}👎`, "positive · neutral · negative") : ""}
       ${kpi("Last check", s.last_check ? ago(s.last_check) : "never", "re-checked every week")}</div>
     <div class="grid g2" style="grid-template-columns:1.5fr 1fr"><div class="card"><div class="card-head"><h2>Questions customers ask AI</h2><div style="display:flex;gap:6px"><button class="btn secondary small" id="avEdit">Edit questions</button><button class="btn small" id="avRun" ${s.ai ? "" : "disabled"}>Check now</button></div></div>
         <div id="avMsg"></div><div id="avList">${s.prompts.length ? "" : `<div class="empty">Press <b>Check now</b> — AI will suggest the questions your customers ask, then check every answer.</div>`}</div></div>
@@ -72,7 +75,8 @@ async function projectAIVis(pr, el) {
     list.querySelectorAll(".av-row").forEach((row, i) => { const res = Object.values(s.prompts[i].results); row.querySelectorAll(".av-text").forEach((t, j) => mdInto(t, res[j].answer)); });
     list.insertAdjacentHTML("beforeend", has ? `<p class="muted" style="font-size:12px">✨ Tip: ask the Copilot “How do I get recommended by AI for these questions?” — it will build a plan from these results.</p>` : "");
   }
-  if (s.trend.length > 1) charts.push(new Chart($("#avc"), { type: "line", data: { labels: s.trend.map((t) => t.week), datasets: [{ data: s.trend.map((t) => t.share), borderColor: "#8b5cf6", tension: .3, pointRadius: 2 }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { min: 0, max: 100 } } } }));
+  if (s.trend.length > 1) charts.push(new Chart($("#avc"), { type: "line", data: { labels: s.trend.map((t) => t.week), datasets: [{ label: "Share of voice %", data: s.trend.map((t) => t.share), borderColor: "#8b5cf6", tension: .3, pointRadius: 2 },
+    { label: "Score", data: s.trend.map((t) => t.score), borderColor: "#ff642d", tension: .3, pointRadius: 2 }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: true, labels: { boxWidth: 10 } } }, scales: { y: { min: 0, max: 100 } } } }));
   $("#avRun").onclick = async () => {
     $("#avRun").disabled = true;
     $("#avMsg").innerHTML = aiThinking("Asking AI your customers' questions… (1–3 minutes)");
@@ -257,12 +261,12 @@ views.settings = async (p) => {
 // ===== AI Search & GEO tab =====
 async function projectAISearch(pr, el, p) {
   const sub = p.sub || "visibility";
-  el.innerHTML = `<div class="subtabs">${[["visibility", "AI visibility"], ["gap", "🥊 Competitor gap"], ["sites", "🔗 AI-trusted sites"], ["booster", "🚀 AI Booster"], ["geo", "GEO optimizer"]].map(([k, l]) => `<a class="${k === sub ? "active" : ""}" href="#/project?id=${pr.id}&tab=aivis&sub=${k}">${l}</a>`).join("")}</div><div id="ais"></div>`;
+  el.innerHTML = `<div class="subtabs">${[["visibility", "AI visibility"], ["brand", "🏷 Brand performance"], ["gap", "🥊 Competitor gap"], ["sites", "🔗 AI-trusted sites"], ["booster", "🚀 AI Booster"], ["geo", "GEO optimizer"]].map(([k, l]) => `<a class="${k === sub ? "active" : ""}" href="#/project?id=${pr.id}&tab=aivis&sub=${k}">${l}</a>`).join("")}</div><div id="ais"></div>`;
   return sub === "geo" ? projectGEO(pr, $("#ais")) : sub === "booster" ? projectBooster(pr, $("#ais")) : sub === "gap" ? projectAIGap(pr, $("#ais"))
-    : sub === "sites" ? projectAISites(pr, $("#ais")) : projectAIVis(pr, $("#ais"));
+    : sub === "sites" ? projectAISites(pr, $("#ais")) : sub === "brand" ? projectAIBrand(pr, $("#ais")) : projectAIVis(pr, $("#ais"));
 }
 
-const AI_ENG = { chatgpt: "ChatGPT", perplexity: "Perplexity", google_ai: "Google AI", chatbot: "AI chatbot" };
+const AI_ENG = { chatgpt: "ChatGPT", perplexity: "Perplexity", gemini: "Gemini", claude: "Claude", google_ai: "Google AI", chatbot: "AI chatbot" };
 const noAIChecks = (pr) => `<div class="card section"><p>No AI checks yet. Open <a href="#/project?id=${pr.id}&tab=aivis">AI visibility</a>, add the questions your customers ask, and run a check. Then come back here.</p></div>`;
 
 async function projectAIGap(pr, el) {
@@ -296,6 +300,45 @@ async function projectAIGap(pr, el) {
   };
   $("#gapF").onclick = (e) => { const b = e.target.closest("[data-f]"); if (!b) return; $("#gapF").querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === b)); draw(b.dataset.f); };
   draw("all");
+}
+
+async function projectAIBrand(pr, el) {
+  el.innerHTML = loading();
+  const seq = navSeq;
+  let b;
+  try { b = await api(`/api/projects/${pr.id}/aibrand`); } catch (e) { if (seq === navSeq) el.innerHTML = errorBox(e); return; }
+  if (seq !== navSeq) return;
+  const a = b.analysis;
+  const intro = `<div class="card geo-intro"><div><h2 style="margin:0">🏷 Brand performance in AI</h2><p class="muted" style="margin:4px 0 0;font-size:13px">How ChatGPT, Perplexity, Gemini, Claude and Google AI describe your business: the words they use, what they praise, what's missing, and claims you should double-check. Built from the answers in your last AI check.</p></div>
+    <button class="btn" id="abRun" ${b.answers && b.ai ? "" : "disabled"}>${a ? "✨ Re-analyze" : "✨ Analyze"}</button></div>`;
+  if (!b.answers) { el.innerHTML = intro + noAIChecks(pr); return; }
+  const tot = b.sentiment.positive + b.sentiment.neutral + b.sentiment.negative;
+  const pct = (n) => (tot ? Math.round((n / tot) * 100) : 0);
+  const PRI = { high: "fail", medium: "warn", low: "pass" };
+  el.innerHTML = intro + `<div class="kpis section">${kpi("Answers that name you", `${b.named} of ${b.answers}`, "in your last AI check", true)}
+      ${kpi("Positive", pct(b.sentiment.positive) + "%", `${b.sentiment.positive} answers`)}${kpi("Neutral", pct(b.sentiment.neutral) + "%", `${b.sentiment.neutral} answers`)}${kpi("Negative", pct(b.sentiment.negative) + "%", `${b.sentiment.negative} answers`)}</div>
+    ${!b.ai ? `<div class="card ai-setup-note">The analysis uses the free AI. <a href="#/settings?ai=1">Turn it on in Settings</a>.</div>` : ""}
+    <div id="abOut">${a ? "" : `<div class="card section"><p style="margin:0">Press <b>Analyze</b> to read every AI answer and see how AI describes your business. It takes about 30 seconds.</p></div>`}</div>`;
+  const list = (items, f) => (items && items.length ? items.map(f).join("") : '<p class="muted" style="margin:0">None found.</p>');
+  if (a) {
+    $("#abOut").innerHTML = `${b.stale ? `<div class="card vol-note" style="margin-bottom:12px">There's a newer AI check than this analysis (${ago(b.analyzed)}). Re-analyze to update it.</div>` : ""}
+      <div class="card"><h2>How AI sees you</h2><p dir="auto" style="margin:0 0 10px">${esc(a.summary)}</p>${(a.words || []).map((w) => `<span class="chip" style="margin:2px" dir="auto">${esc(typeof w === "string" ? w : JSON.stringify(w))}</span>`).join("")}
+        <div class="muted" style="font-size:12px;margin-top:8px">Analyzed ${ago(b.analyzed)}</div></div>
+      <div class="grid g2 section"><div class="card"><h2>👍 Strengths</h2>${list(a.strengths, (x) => `<div class="check-row"><span class="check-icon pass">✓</span><div><b dir="auto">${esc(x.point || "")}</b>${x.evidence ? `<div class="d" dir="auto">“${esc(String(x.evidence).replace(/\*\*|__/g, ""))}”</div>` : ""}</div></div>`)}</div>
+        <div class="card"><h2>👎 Weak spots</h2>${list(a.weaknesses, (x) => `<div class="check-row"><span class="check-icon fail">!</span><div><b dir="auto">${esc(x.point || "")}</b>${x.evidence ? `<div class="d" dir="auto">“${esc(String(x.evidence).replace(/\*\*|__/g, ""))}”</div>` : ""}</div></div>`)}</div></div>
+      ${a.selling_points && a.selling_points.length ? `<div class="card section"><h2>Selling points: you vs competitors</h2><p class="muted" style="font-size:12px;margin-top:0">How many answer excerpts credit each quality to you or to a competitor.</p>${a.selling_points.map((x) => { const m = Math.max(1, (x.you || 0) + (x.competitors || 0));
+        return `<div style="display:grid;grid-template-columns:170px 1fr 70px;gap:8px;align-items:center;margin:6px 0;font-size:13px"><span dir="auto">${esc(x.point || "")}</span><span style="display:flex;height:10px;border-radius:4px;overflow:hidden;background:var(--line,#eef0f3)"><span style="width:${((x.you || 0) / m) * 100}%;background:#ff642d"></span><span style="width:${((x.competitors || 0) / m) * 100}%;background:#8a94a6"></span></span><span class="muted">${x.you || 0} vs ${x.competitors || 0}</span></div>`; }).join("")}
+        <div class="muted" style="font-size:12px"><span style="color:#ff642d">■</span> you · <span style="color:#8a94a6">■</span> competitors</div></div>` : ""}
+      ${a.check_claims && a.check_claims.length ? `<div class="card section"><h2>🔍 Claims to double-check</h2><p class="muted" style="font-size:12px;margin-top:0">Things AI says about you that may be outdated or wrong. If one is wrong, fix it on your site and listings: AI repeats what it finds there.</p>${list(a.check_claims, (x) => `<div class="check-row"><span class="check-icon warn">?</span><div><b dir="auto">${esc(x.claim || "")}</b>${x.why ? `<div class="d" dir="auto">${esc(x.why)}</div>` : ""}</div></div>`)}</div>` : ""}
+      <div class="card section"><h2>What to do</h2>${list(a.actions, (x) => `<div class="check-row"><span class="check-icon ${PRI[x.priority] || "warn"}">${esc((x.priority || "").slice(0, 1).toUpperCase() || "•")}</span><div><b dir="auto">${esc(x.title || "")}</b>${x.why ? `<div class="d" dir="auto">${esc(x.why)}</div>` : ""}${x.how ? `<div class="muted" style="font-size:12px" dir="auto">How: ${esc(x.how)}</div>` : ""}</div></div>`)}</div>`;
+  }
+  $("#abRun").onclick = async () => {
+    if (!aiGuard()) return;
+    $("#abRun").disabled = true;
+    $("#abOut").innerHTML = aiThinking("Reading every AI answer about your business…");
+    try { await api(`/api/projects/${pr.id}/aibrand`, { method: "POST" }); if (seq === navSeq) projectAIBrand(pr, el); }
+    catch (e) { if (seq === navSeq) { $("#abOut").innerHTML = errorBox(e); $("#abRun").disabled = false; } }
+  };
 }
 
 async function projectAISites(pr, el) {
@@ -345,7 +388,7 @@ async function projectBooster(pr, el) {
     : t.action === "content" ? `<a class="btn secondary small" href="https://${esc(t.domain)}" target="_blank" rel="noopener">Open the page ↗</a>` : `<a class="btn secondary small" href="https://${esc(t.domain)}" target="_blank" rel="noopener">Open ↗</a>`;
   el.innerHTML = intro + `<div class="kpis section">${kpi("AI mentions you", b.share == null ? "–" : b.share + "%", `in ${b.checked} questions checked`, true)}
       ${kpi("Questions you're missing", b.missed, "the AI named someone else")}${kpi("Things to do", b.tasks.filter((t) => t.status !== "done").length, "from the sources the AI used")}
-      ${kpi("Engines checked", b.engines.length, b.engines.map((e) => ({ chatgpt: "ChatGPT", perplexity: "Perplexity", google_ai: "Google AI", chatbot: "AI chatbot" })[e] || e).join(", ") || "–")}</div>
+      ${kpi("Engines checked", b.engines.length, b.engines.map((e) => AI_ENG[e] || e).join(", ") || "–")}</div>
     <div class="grid g2" style="grid-template-columns:1.6fr 1fr"><div class="card"><div class="card-head"><h2>Your to-do list</h2></div>
       ${b.tasks.length ? b.tasks.map((t, i) => `<div class="check-row"><span class="check-icon ${ST[t.status][1]}">${ICON[t.kind] || "•"}</span><div class="grow" style="min-width:0">
         <b>${esc(t.title)}</b> <span class="muted" style="font-size:12px">· used in ${t.count} answer${t.count > 1 ? "s" : ""} · ${ST[t.status][0]}</span>
@@ -354,7 +397,7 @@ async function projectBooster(pr, el) {
       <div><div class="card"><h2>Who the AI named instead</h2>${b.rivals.length ? b.rivals.map((r) => `<div class="check-row"><span class="check-icon warn">${r.count}</span><div><b dir="auto">${esc(r.name)}</b></div></div>`).join("") : '<p class="muted">No other businesses named yet.</p>'}</div>
         <div class="card section"><h2>Answers for your website</h2><p class="muted" style="font-size:13px;margin-top:0">Short, direct answers to the questions you're missing, with FAQ schema, so AI can quote your site. Facts come only from your listings; anything missing is marked [ADD].</p>
           <button class="btn small" id="bAns" ${b.missed ? "" : "disabled"}>✨ Write ${Math.min(b.missed, 6)} answers</button><div id="bAnsOut"></div></div>
-        <p class="muted" style="font-size:12px">Checks Google AI and an AI chatbot. ${esc(b.not_checked.join(", "))} aren't checked directly yet, but they lean on the same sources.</p></div></div>`;
+        <p class="muted" style="font-size:12px">${b.not_checked.length > 1 ? esc(b.not_checked.slice(0, -1).join(", ")) + " aren't checked yet" + (STATUS.dfs ? " (run a new check)" : " (connect DataForSEO to check them)") + ". " : ""}Copilot isn't checked directly, but it leans on the same sources.</p></div></div>`;
   el.querySelectorAll("[data-out]").forEach((x) => (x.onclick = async () => {
     const t = b.tasks[Number(x.dataset.out)];
     x.disabled = true;

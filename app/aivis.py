@@ -12,8 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import ai, db, dfs, free, notify
 
-ENGINES = {"chatgpt": "ChatGPT (with search)", "perplexity": "Perplexity", "google_ai": "Google AI (with search)",
-           "chatbot": "AI chatbot (no browsing)"}
+ENGINES = {"chatgpt": "ChatGPT (with search)", "perplexity": "Perplexity", "gemini": "Gemini", "claude": "Claude",
+           "google_ai": "Google AI (with search)", "chatbot": "AI chatbot (no browsing)"}
+# engines answered through DataForSEO's LLM Responses API -> its platform name
+DFS_PLATFORM = {"chatgpt": "chat_gpt", "perplexity": "perplexity", "gemini": "gemini", "claude": "claude"}
 
 
 def _brand(p: dict) -> list[str]:
@@ -60,10 +62,10 @@ def check(pid: int, user: dict) -> dict:
     brand = _brand(p)
     comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
     # With DataForSEO: real ChatGPT and Perplexity answers with web search. Gemini's free search quota is too small to rely on.
-    engines = (["chatgpt", "perplexity", "chatbot"] if dfs.ready() else ["google_ai", "chatbot"]) if ai.config()["gemini_key"] or dfs.ready() else ["chatbot"]
+    engines = (["chatgpt", "perplexity", "gemini", "claude", "chatbot"] if dfs.ready() else ["google_ai", "chatbot"]) if ai.config()["gemini_key"] or dfs.ready() else ["chatbot"]
     if not ai.config()["gemini_key"]:
         engines = [e for e in engines if e not in ("google_ai",)]
-    state = {"done": 0, "gfail": 0, "dfail": {"chatgpt": 0, "perplexity": 0}, "engines": engines}
+    state = {"done": 0, "gfail": 0, "dfail": {e: 0 for e in DFS_PLATFORM}, "engines": engines}
     errors: list[str] = []
     lock = threading.Lock()
 
@@ -75,9 +77,9 @@ def check(pid: int, user: dict) -> dict:
         answers = {}
         for eng in list(state["engines"]):
             try:
-                if eng in ("chatgpt", "perplexity"):
+                if eng in DFS_PLATFORM:
                     try:
-                        text, srcs = dfs.llm_answer("chat_gpt" if eng == "chatgpt" else "perplexity", pr["prompt"])
+                        text, srcs = dfs.llm_answer(DFS_PLATFORM[eng], pr["prompt"])
                     except dfs.DFSError as e:
                         errors.append(f"{ENGINES[eng]}: {e}")
                         with lock:
@@ -118,7 +120,7 @@ def check(pid: int, user: dict) -> dict:
             a = _analyse(text, sources, brand, p["domain"], comps)
             info = ex.get(eng, {}) if isinstance(ex, dict) else {}
             brands = [b for b in (info.get("brands") or []) if isinstance(b, str)][:15]
-            if not brands and eng in ("chatgpt", "perplexity"):
+            if not brands and eng in DFS_PLATFORM:
                 brands = _bold_names(text)
             rank = next((i + 1 for i, b in enumerate(brands) if any(x in b.lower() for x in brand)), None)
             db.execute("INSERT INTO ai_checks(prompt_id, project_id, engine, ts, mentioned, rank, cited, sentiment, brands, sources, answer) "
@@ -138,6 +140,21 @@ def check(pid: int, user: dict) -> dict:
         notify.alert(user["id"], "ai_visibility", f"AI visibility dropped for {p['domain']}: {prev}% → {s['share']}%",
                      "Fewer AI answers mention your business this week.", f"#/project?id={pid}&tab=aivis", pid)
     return {"checked": done, "errors": list(dict.fromkeys(errors))[:3]}
+
+
+def answer_score(c: dict) -> int:
+    """0-100 for one AI answer: named at all (40), how high in the list (up to 30), links to your site (20), and tone (±10).
+    Not named = 0. Averaged over all answers it becomes the AI visibility score (like Semrush's 0-100)."""
+    if not c.get("mentioned"):
+        return 0
+    rank = c.get("rank")
+    pos = {1: 30, 2: 22, 3: 16}.get(rank, 10 if rank and rank <= 5 else 5 if rank else 8)
+    tone = {"positive": 10, "neutral": 5, "negative": -10}.get((c.get("sentiment") or "").lower(), 3)
+    return max(0, min(100, 40 + pos + (20 if c.get("cited") else 0) + tone))
+
+
+def score_label(s: int | None) -> str | None:
+    return None if s is None else "Great" if s >= 75 else "Good" if s >= 50 else "Fair" if s >= 25 else "Poor"
 
 
 def summary(pid: int) -> dict:
@@ -164,17 +181,22 @@ def summary(pid: int) -> dict:
                         sources_count[dom] = sources_count.get(dom, 0) + 1
         rows.append({"id": pr["id"], "prompt": pr["prompt"], "results": latest})
     weeks: dict[str, list] = {}
-    for c in db.query("SELECT ts, mentioned FROM ai_checks WHERE project_id=? ORDER BY ts", (pid,)):
-        weeks.setdefault(time.strftime("%Y-%m-%d", time.localtime(c["ts"] - (c["ts"] % (7 * 86400)))), []).append(c["mentioned"])
-    trend = [{"week": w, "share": round(sum(v) / len(v) * 100)} for w, v in sorted(weeks.items())]
+    for c in db.query("SELECT ts, mentioned, rank, cited, sentiment FROM ai_checks WHERE project_id=? ORDER BY ts", (pid,)):
+        weeks.setdefault(time.strftime("%Y-%m-%d", time.localtime(c["ts"] - (c["ts"] % (7 * 86400)))), []).append(c)
+    trend = [{"week": w, "share": round(sum(x["mentioned"] for x in v) / len(v) * 100),
+              "score": round(sum(answer_score(x) for x in v) / len(v))} for w, v in sorted(weeks.items())]
     share = round(sum(c["mentioned"] for c in latest_all) / len(latest_all) * 100) if latest_all else None
+    score = round(sum(answer_score(c) for c in latest_all) / len(latest_all)) if latest_all else None
     by_engine = {}
     for eng in ENGINES:
         cs = [c for c in latest_all if c["engine"] == eng]
         if cs:
-            by_engine[eng] = {"share": round(sum(c["mentioned"] for c in cs) / len(cs) * 100), "cited": sum(c["cited"] for c in cs), "answers": len(cs)}
+            by_engine[eng] = {"share": round(sum(c["mentioned"] for c in cs) / len(cs) * 100), "cited": sum(c["cited"] for c in cs), "answers": len(cs),
+                              "score": round(sum(answer_score(c) for c in cs) / len(cs))}
+    sentiment = {k: sum(1 for c in latest_all if (c.get("sentiment") or "").lower() == k) for k in ("positive", "neutral", "negative")}
     own = _brand(p)
     top_brands = sorted([{"name": b, "count": n, "you": any(x in b.lower() for x in own)} for b, n in brands_count.items()], key=lambda x: -x["count"])[:15]
-    return {"prompts": rows, "share": share, "by_engine": by_engine, "trend": trend, "brands": top_brands,
+    return {"prompts": rows, "share": share, "score": score, "score_label": score_label(score), "sentiment": sentiment,
+            "by_engine": by_engine, "trend": trend, "brands": top_brands,
             "sources": sorted([{"domain": d, "count": n} for d, n in sources_count.items()], key=lambda x: -x["count"])[:15],
             "last_check": p.get("last_ai_check"), "engines": ENGINES}

@@ -147,6 +147,77 @@ def trusted_sites(pid: int) -> dict:
     return {"checked": len(rows), "sites": out[:60], "linkable": sum(1 for x in out if x["linkable"] and not x["in_links"])}
 
 
+def _snippets(text: str, terms: list[str], width: int = 260) -> list[str]:
+    low, out = text.lower(), []
+    for t in terms:
+        for m in re.finditer(re.escape(t), low):
+            s = re.sub(r"\*\*|__|#+ ", "", text[max(0, m.start() - width): m.end() + width]).replace("\n", " ").strip()
+            if not any(s[:80] in o for o in out):
+                out.append(s)
+            if len(out) >= 3:
+                return out
+    return out
+
+
+def brand_cached(pid: int) -> dict:
+    p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
+    rows = [r for r in aibooster._latest(pid) if r["checked"]]
+    checks = [c for r in rows for c in r["checks"]]
+    named = [c for c in checks if c["mentioned"]]
+    saved = json.loads(p.get("ai_brand") or "null")
+    return {"answers": len(checks), "named": len(named),
+            "sentiment": {k: sum(1 for c in named if (c.get("sentiment") or "").lower() == k) for k in ("positive", "neutral", "negative")},
+            "analysis": saved and saved.get("data"), "analyzed": saved and saved.get("ts"),
+            "stale": bool(saved and p.get("last_ai_check") and p["last_ai_check"] > saved.get("ts", 0))}
+
+
+def brand_performance(pid: int) -> dict:
+    """How AI answers describe the business (Semrush 'Brand Performance' / AI brand sentiment): the words used, strengths,
+    weak spots, claims to double-check, selling points vs competitors, and what to do. One AI call over stored answers."""
+    from . import ai, aivis
+    import time
+    p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
+    terms = aivis._brand(p)
+    comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
+    rows = [r for r in aibooster._latest(pid) if r["checked"]]
+    if not rows:
+        raise ai.AIError("Run an AI visibility check first, so there are AI answers to analyze.")
+    ids = [c["id"] for r in rows for c in r["checks"]]
+    text = {x["id"]: x["answer"] for x in db.query(f"SELECT id, answer FROM ai_checks WHERE id IN ({','.join('?' * len(ids))})", tuple(ids))}
+    about_you, about_others = [], []
+    for r in rows:
+        for c in r["checks"]:
+            t = text.get(c["id"]) or ""
+            if c["mentioned"]:
+                for s in _snippets(t, terms):
+                    about_you.append(f"[{c['engine']} · “{r['prompt']}”] …{s}…")
+            elif c["brands"]:
+                about_others.append(f"[{c['engine']} · “{r['prompt']}”] recommended {', '.join(c['brands'][:5])}: {re.sub(r'[*_#]{2,}', '', t[:500]).replace(chr(10), ' ')}")
+    ctx = ("WHAT AI ANSWERS SAY ABOUT THE BUSINESS:\n" + ("\n".join(about_you)[:9000] or "(the AI never named the business)")
+           + "\n\nANSWERS WHERE THE AI RECOMMENDED OTHERS INSTEAD:\n" + ("\n".join(about_others)[:6000] or "(none)"))
+    out = ai.ask_json(
+        f"You analyze how AI assistants (ChatGPT, Perplexity, Gemini, Claude, Google AI) describe the business “{p.get('brand') or p['name']}” "
+        f"({p['domain']}). Competitors: {', '.join(comps) or 'unknown'}.\nUse ONLY the answer excerpts below as evidence; never invent facts.\n\n{ctx}\n\n"
+        "Return:\n- summary: 2 sentences on how AI portrays the business today (or that it's absent).\n"
+        "- words: up to 10 short words/phrases the AI uses about the business.\n"
+        "- strengths: what the AI praises, each with a short quoted evidence.\n"
+        "- weaknesses: what's missing, negative or vague in how the AI describes it, or why the AI picks others, each with evidence.\n"
+        "- check_claims: specific statements about the business the owner should verify (could be outdated or wrong).\n"
+        "- selling_points: up to 6 qualities customers care about in these answers (e.g. price, speed, reviews, warranty), with how many excerpts "
+        "credit the business vs competitors for each.\n"
+        "- actions: 3-6 concrete steps to improve how AI describes the business (content to publish, facts to add to the site and listings, "
+        "reviews to ask for, places to get mentioned), with priority high/medium/low.\n"
+        'JSON: {"summary":"","words":[""],"strengths":[{"point":"","evidence":""}],"weaknesses":[{"point":"","evidence":""}],'
+        '"check_claims":[{"claim":"","why":""}],"selling_points":[{"point":"","you":0,"competitors":0}],'
+        '"actions":[{"title":"","why":"","how":"","priority":"high"}]}')
+    if not isinstance(out, dict) or not out.get("summary"):
+        raise ai.AIError("The AI didn't return an analysis. Try again.")
+    lists = ("words", "strengths", "weaknesses", "check_claims", "selling_points", "actions")
+    data = {"summary": str(out["summary"])[:600], **{k: [x for x in (out.get(k) or []) if x][:10] for k in lists}}
+    db.execute("UPDATE projects SET ai_brand=? WHERE id=?", (json.dumps({"ts": time.time(), "data": data}), pid))
+    return brand_cached(pid)
+
+
 def add_to_links(pid: int, domains: list[str]) -> dict:
     """Add AI-trusted sites to Link Building as prospects (kind 'ai_cited')."""
     by = {x["domain"]: x for x in trusted_sites(pid)["sites"]}

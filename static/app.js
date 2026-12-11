@@ -1313,7 +1313,7 @@ views.backlinks = async (p) => {
   const dl = r.dfs && !r.dfs.error ? r.dfs : null;
   $("#out").innerHTML = `
     ${dl ? `<div class="kpis">${kpi("Backlinks", fmt(dl.summary.backlinks), "Google-scale link index (DataForSEO)", true)}${kpi("Referring domains", fmt(dl.summary.referring_domains))}${kpi("Domain Rating (DR)", dl.summary.dr ?? "—", "0–100, your site's authority")}${kpi("Broken backlinks", fmt(dl.summary.broken))}${dl.summary.spam_score != null ? kpi("Spam score", dl.summary.spam_score) : ""}</div>
-      <div class="card" style="margin-bottom:16px"><div class="tabs"><button class="tab active" data-dl="links">Backlinks</button><button class="tab" data-dl="rd">Referring domains</button></div><div id="dlt"></div></div>`
+      <div class="card" style="margin-bottom:16px"><div class="tabs"><button class="tab active" data-dl="links">Backlinks</button><button class="tab" data-dl="rd">Referring domains</button><button class="tab" data-dl="new">🟢 New</button><button class="tab" data-dl="lost">🔴 Lost</button></div><div id="dlt"></div></div>`
       : r.dfs && r.dfs.error ? `<div class="card vol-note">${esc(r.dfs.error)}</div>` : ""}
     ${own ? `<div class="kpis">${kpi("Backlinks", num(total), "from Bing Webmaster Tools", true)}${kpi("Referring domains", num(r.referring_domains.length), "in the links listed")}${kpi("Linked pages", num(own.targets.length))}</div>
       <div class="grid g2" style="grid-template-columns:2fr 1fr"><div class="card"><div class="tabs"><button class="tab active" data-b="links">Backlinks</button><button class="tab" data-b="rd">Referring domains</button><button class="tab" data-b="pg">Your linked pages</button><button class="tab" data-b="an">Anchors</button></div><div id="bt"></div></div>
@@ -1331,7 +1331,34 @@ views.backlinks = async (p) => {
         { key: "anchor", label: "Anchor", render: (x) => esc(x.anchor) || '<span class="muted">(empty)</span>' }, { key: "dofollow", label: "Follow", render: (x) => (x.dofollow ? "dofollow" : '<span class="muted">nofollow</span>') },
         { key: "url_to", label: "Target page", render: (x) => urlCell(x.url_to), cls: "url" }, { key: "first_seen", label: "First seen" }] },
       rd: { rows: dl.referring_domains, columns: [{ key: "domain", label: "Domain", render: (x) => domainLink(x.domain) }, drCol, { key: "backlinks", label: "Backlinks", num: true }, { key: "first_seen", label: "First seen" }] } };
-    const sh = (k) => makeTable($("#dlt"), { csv: `${r.domain}-${k}`, pageSize: 25, ...dd[k] });
+    let changes = null;
+    const seq = navSeq;
+    const showChanges = async (k) => {
+      const box = $("#dlt");
+      if (!changes) {
+        box.innerHTML = loading("Loading links won and lost in the last 90 days…");
+        try { changes = await api(`/api/backlinks/changes?${qs({ domain: r.domain })}`); } catch (e) { if (seq === navSeq) box.innerHTML = errorBox(e); return; }
+        if (seq !== navSeq || !$("#dlt")) return;
+      }
+      if (!$(`[data-dl="${k}"]`).classList.contains("active")) return;  // user switched tabs while loading
+      const c = changes, t = c.timeline;
+      const nd = t.reduce((a, x) => a + x.new_domains, 0), ld = t.reduce((a, x) => a + x.lost_domains, 0);
+      box.innerHTML = `<div class="kpis" style="margin-top:10px">${kpi("New linking sites", fmt(nd), "last 90 days", true)}${kpi("Lost linking sites", fmt(ld), "last 90 days")}${kpi("Net change", (nd - ld > 0 ? "+" : "") + fmt(nd - ld), "linking sites")}
+          ${kpi("New links", fmt(t.reduce((a, x) => a + x.new_links, 0)))}${kpi("Lost links", fmt(t.reduce((a, x) => a + x.lost_links, 0)))}</div>
+        ${t.length ? '<div class="chart-box" style="height:180px;margin-bottom:12px"><canvas id="nlC"></canvas></div>' : ""}
+        <p class="muted" style="font-size:12px;margin:0 0 8px">${k === "new" ? "Sites that started linking since " + esc(c.since) + ", strongest first. Thank the good ones: a relationship keeps the link." : "Sites whose link disappeared since " + esc(c.since) + ", strongest first. A strong lost link is worth an email: often the page moved or was edited by mistake."}</p><div id="nlT"></div>`;
+      if (t.length && window.Chart) charts.push(new Chart($("#nlC"), { type: "bar", data: { labels: t.map((x) => x.date.slice(5)),
+        datasets: [{ label: "New linking sites", data: t.map((x) => x.new_domains), backgroundColor: "#22a06b" }, { label: "Lost linking sites", data: t.map((x) => -x.lost_domains), backgroundColor: "#e5484d" }] },
+        options: { maintainAspectRatio: false, plugins: { tooltip: { callbacks: { label: (q) => `${q.dataset.label}: ${Math.abs(q.raw)}` } } }, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: (v) => Math.abs(v) } } } } }));
+      makeTable($("#nlT"), { csv: `${r.domain}-${k}-backlinks`, pageSize: 25, rows: c[k], empty: k === "new" ? "No new links found in this period" : "No lost links in this period 🎉", columns: [
+        { key: "domain_from", label: "Site", render: (x) => domainLink(x.domain_from) }, drCol,
+        { key: "url_from", label: "Linking page", render: (x) => urlCell(x.url_from), cls: "url" },
+        { key: "anchor", label: "Anchor", render: (x) => esc(x.anchor) || '<span class="muted">(empty)</span>' },
+        { key: "dofollow", label: "Follow", render: (x) => (x.dofollow ? "dofollow" : '<span class="muted">nofollow</span>') },
+        { key: "url_to", label: "Your page", render: (x) => urlCell(x.url_to), cls: "url" },
+        k === "new" ? { key: "first_seen", label: "Found" } : { key: "lost", label: "Lost" }] });
+    };
+    const sh = (k) => (k === "new" || k === "lost" ? showChanges(k) : makeTable($("#dlt"), { csv: `${r.domain}-${k}`, pageSize: 25, ...dd[k] }));
     sh("links");
     $("#out").querySelectorAll("[data-dl]").forEach((b) => (b.onclick = () => { $("#out").querySelectorAll("[data-dl]").forEach((x) => x.classList.toggle("active", x === b)); sh(b.dataset.dl); }));
   }

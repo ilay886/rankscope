@@ -482,6 +482,29 @@ def backlinks(target: str, limit_: int = 200) -> list[dict]:
             for it in ((res[0].get("items") if res else None) or [])]
 
 
+def new_lost(target: str, days: int = 90) -> dict:
+    """Links and linking sites won and lost: a weekly timeline plus the latest new and lost links (strongest first)."""
+    import datetime as _dt
+    today = _dt.date.today()
+    since = (today - _dt.timedelta(days=days)).isoformat()
+    res = _call("POST", "/backlinks/timeseries_new_lost_summary/live",
+                [{"target": target, "date_from": since, "date_to": today.isoformat(), "group_range": "week", "include_subdomains": True}],
+                "Backlinks history", 24)
+    timeline = [{"date": (it.get("date") or "")[:10], "new_links": it.get("new_backlinks") or 0, "lost_links": it.get("lost_backlinks") or 0,
+                 "new_domains": it.get("new_referring_domains") or 0, "lost_domains": it.get("lost_referring_domains") or 0}
+                for it in ((res[0].get("items") if res else None) or [])]
+    recent = (today - _dt.timedelta(days=min(days, 60))).isoformat() + " 00:00:00 +00:00"
+
+    def links(status, field):
+        r = _call("POST", "/backlinks/backlinks/live", [{"target": target, "mode": "one_per_domain", "limit": 100, "backlinks_status_type": status,
+                                                          "filters": [field, ">", recent], "order_by": ["domain_from_rank,desc"]}], "Backlinks history", 24)
+        return [{"url_from": it.get("url_from"), "domain_from": it.get("domain_from"), "url_to": it.get("url_to"), "anchor": it.get("anchor"),
+                 "dofollow": it.get("dofollow"), "dr": _dr(it.get("domain_from_rank")), "first_seen": (it.get("first_seen") or "")[:10],
+                 "lost": (it.get("last_seen") or "")[:10] if status == "lost" else None}
+                for it in ((r[0].get("items") if r else None) or [])]
+    return {"timeline": timeline, "new": links("live", "first_seen"), "lost": links("lost", "last_seen"), "since": recent[:10]}
+
+
 def link_gap(you: str, competitors_: list[str], limit_: int = 200) -> list[dict]:
     """Sites linking to your competitors but not to you."""
     targets = {str(i + 1): c for i, c in enumerate(competitors_[:5])}
@@ -497,7 +520,11 @@ def link_gap(you: str, competitors_: list[str], limit_: int = 200) -> list[dict]
 
 
 # ---- AI answers (ChatGPT / Perplexity with live web search) through DataForSEO's LLM Responses API -------------
-LLM_PREFER = {"chat_gpt": ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1", "gpt-4o"], "perplexity": ["sonar", "sonar-pro"]}
+LLM_PREFER = {"chat_gpt": ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1", "gpt-4o"], "perplexity": ["sonar", "sonar-pro"],
+              # cheap, current models first; matched as a prefix against the model list DataForSEO returns
+              "claude": ["claude-haiku-4", "claude-3-5-haiku", "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet"],
+              "gemini": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-1.5-flash"]}
+LLM_PLATFORMS = ("chat_gpt", "perplexity", "claude", "gemini")
 
 
 def llm_models(platform: str) -> list[dict]:
@@ -533,14 +560,23 @@ def _llm_model(platform: str) -> str | None:
 
 
 def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, list[dict]]:
-    """Ask ChatGPT ('chat_gpt') or Perplexity ('perplexity') with web search on. Returns (answer, [{url, title}])."""
+    """Ask ChatGPT ('chat_gpt'), Perplexity ('perplexity'), Claude ('claude') or Gemini ('gemini') with web search on
+    where the model supports it. Returns (answer, [{url, title}])."""
+    if platform not in LLM_PLATFORMS:
+        raise DFSError(f"Unknown AI platform: {platform}")
     task = {"user_prompt": prompt[:500], "web_search": True}
     m = _llm_model(platform)
     if m:
         task["model_name"] = m
     if platform == "chat_gpt":
         task["web_search_country_iso_code"] = country
-    res = _call("POST", f"/ai_optimization/{platform}/llm_responses/live", [task], "AI answers (" + platform + ")", 24 * 6)
+    try:
+        res = _call("POST", f"/ai_optimization/{platform}/llm_responses/live", [task], "AI answers (" + platform + ")", 24 * 6)
+    except DFSError as e:
+        if "web_search" not in str(e).lower() and "web search" not in str(e).lower():
+            raise
+        task.pop("web_search", None)  # this model can't browse: ask it from its own knowledge instead
+        res = _call("POST", f"/ai_optimization/{platform}/llm_responses/live", [task], "AI answers (" + platform + ")", 24 * 6)
     text, srcs = [], []
     for r in res or []:
         for it in r.get("items") or []:

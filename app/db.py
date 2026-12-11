@@ -335,6 +335,7 @@ MIGRATIONS = [
     ("tracked_keywords", "tags", "TEXT NOT NULL DEFAULT '[]'"),
     ("tracked_keywords", "volume", "INTEGER"),
     ("tracked_keywords", "volume_at", "REAL"),
+    ("projects", "ai_brand", "TEXT"),  # JSON: last AI brand-performance analysis {ts, data}
 ]
 
 

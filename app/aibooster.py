@@ -128,7 +128,8 @@ def plan(pid: int, user: dict) -> dict:
             "missed_prompts": [{"id": r["id"], "prompt": r["prompt"]} for r in missed],
             "tasks": tasks[:25], "rivals": sorted([{"name": n, "count": c} for n, c in rivals.items()], key=lambda x: -x["count"])[:10],
             "engines": sorted({c["engine"] for r in checked for c in r["checks"]}),
-            "not_checked": [n for e, n in (("chatgpt", "ChatGPT"), ("perplexity", "Perplexity")) if e not in {c["engine"] for r in checked for c in r["checks"]}] + ["Copilot"],
+            "not_checked": [n for e, n in (("chatgpt", "ChatGPT"), ("perplexity", "Perplexity"), ("gemini", "Gemini"), ("claude", "Claude"))
+                            if e not in {c["engine"] for r in checked for c in r["checks"]}] + ["Copilot"],
             "last_check": p.get("last_ai_check")}
 
 
