@@ -18,14 +18,22 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS outreach (
     link_url TEXT, last_check REAL, check_note TEXT, notes TEXT, created REAL NOT NULL,
     UNIQUE (user_id, name)
 )"""
-STATUSES = ["todo", "drafted", "sent", "followed_up", "replied", "live", "declined", "stop"]
+STATUSES = ["todo", "drafted", "sent", "followed_up", "replied", "live", "declined", "stop", "bounced"]
 FOLLOWUP_DAYS = 5
 UA = {"User-Agent": "Mozilla/5.0 (compatible; RankScope link check)"}
 http = netsafe.client(timeout=20, follow_redirects=True, headers=UA)
+_ensured = False
 
 
 def ensure() -> None:
+    global _ensured
+    if _ensured:
+        return
     db.execute(SCHEMA)
+    cols = {c["name"] for c in db.query("PRAGMA table_info(outreach)")}
+    if "message_id" not in cols:
+        db.execute("ALTER TABLE outreach ADD COLUMN message_id TEXT")
+    _ensured = True
 
 
 def settings() -> dict:
@@ -151,6 +159,202 @@ def check(uid: int, oid: int) -> dict:
     return {"found": bool(found), "url": found, "note": note}
 
 
+# ---------- Auto-send: the owner's list goes out by itself from the outreach Gmail ----------
+# One email per hourly run, weekdays 8am-5pm (US Eastern), up to the daily limit, so it looks like a person sending
+# them one by one. One follow-up after FOLLOWUP_DAYS of silence, threaded under the first email. Replies and bounces
+# are picked up from the same Gmail inbox and stop everything for that target.
+DAILY_MAX = 10
+BAD_EMAIL = re.compile(r"^(no-?reply|donotreply|abuse|privacy|legal|dmca|security|postmaster|mailer-daemon)@", re.I)
+OPT_OUT = "If you'd rather not hear from me again, just reply and let me know."
+
+
+def auto_settings() -> dict:
+    return {"on": notify._setting("outreach_auto") == "1", "uid": int(notify._setting("outreach_auto_uid", "0") or 0),
+            "daily": max(1, min(int(notify._setting("outreach_daily", "5") or 5), DAILY_MAX)),
+            "last_run": float(notify._setting("outreach_auto_last", "0") or 0)}
+
+
+def set_auto(uid: int, on: bool, daily: int | None = None) -> dict:
+    from . import google
+    google.set_setting("outreach_auto", "1" if on else "")
+    google.set_setting("outreach_auto_uid", str(uid))
+    if daily is not None:
+        google.set_setting("outreach_daily", str(max(1, min(int(daily), DAILY_MAX))))
+    return auto_status(uid)
+
+
+def _problem() -> str | None:
+    """Why auto-send can't run right now, or None."""
+    c, frm = notify.smtp_config(), settings()["from_email"]
+    if not (c["user"] and c["password"]):
+        return f"Connect {frm} in Settings → Email alerts (Gmail address + 16-letter App Password)."
+    if c["user"].strip().lower() != frm.strip().lower():
+        return f"Settings → Email alerts is connected to {c['user']}, but outreach goes out from {frm}. Connect {frm} there."
+    return None
+
+
+def _sendable(uid: int) -> list[dict]:
+    rows = db.query("SELECT * FROM outreach WHERE user_id=? AND status IN ('todo','drafted') AND contact_kind='email' "
+                    "AND COALESCE(subject,'')<>'' AND COALESCE(body,'')<>'' ORDER BY id", (uid,))
+    done = {(r["contact"] or "").lower() for r in db.query(
+        "SELECT contact FROM outreach WHERE user_id=? AND status NOT IN ('todo','drafted')", (uid,))}
+    return [r for r in rows if "@" in (r["contact"] or "") and not BAD_EMAIL.search(r["contact"].strip())
+            and r["contact"].strip().lower() not in done]
+
+
+def _followups(uid: int) -> list[dict]:
+    return db.query("SELECT * FROM outreach WHERE user_id=? AND status='sent' AND contact_kind='email' AND followup_due IS NOT NULL "
+                    "AND followup_due<=? ORDER BY followup_due", (uid, time.time()))
+
+
+def sent_today(uid: int) -> int:
+    day = time.time() - 86400
+    return db.query_one("SELECT (SELECT COUNT(*) FROM outreach WHERE user_id=? AND sent>?) + "
+                        "(SELECT COUNT(*) FROM outreach WHERE user_id=? AND followed_up>?) n", (uid, day, uid, day))["n"]
+
+
+def _local_now() -> tuple[int, int]:
+    """(weekday 0=Mon, hour) in US Eastern, where the business and its targets are."""
+    try:
+        from zoneinfo import ZoneInfo
+        t = __import__("datetime").datetime.now(ZoneInfo("America/New_York"))
+    except Exception:  # noqa: BLE001  (no tz database: approximate with UTC-5)
+        t = __import__("datetime").datetime.utcfromtimestamp(time.time() - 5 * 3600)
+    return t.weekday(), t.hour
+
+
+def in_hours() -> bool:
+    wd, h = _local_now()
+    return wd < 5 and 8 <= h < 17
+
+
+def auto_status(uid: int) -> dict:
+    ensure()
+    s = auto_settings()
+    return {"on": s["on"] and s["uid"] == uid, "daily": s["daily"], "from": settings()["from_email"], "problem": _problem(),
+            "sent_today": sent_today(uid), "queued": len(_sendable(uid)), "followups_due": len(_followups(uid)),
+            "last_run": s["last_run"] or None, "in_hours": in_hours(), "max": DAILY_MAX,
+            "no_email": db.query_one("SELECT COUNT(*) n FROM outreach WHERE user_id=? AND status IN ('todo','drafted') "
+                                     "AND COALESCE(contact_kind,'')<>'email'", (uid,))["n"],
+            "no_draft": db.query_one("SELECT COUNT(*) n FROM outreach WHERE user_id=? AND status IN ('todo','drafted') AND contact_kind='email' "
+                                     "AND (COALESCE(subject,'')='' OR COALESCE(body,'')='')", (uid,))["n"]}
+
+
+def _send(r: dict, followup: bool = False) -> str:
+    import email.utils
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    c = notify.smtp_config()
+    msg = EmailMessage()
+    subj = r.get("subject") or "Quick question"
+    body = followup_text(r) if followup else (r.get("body") or "").rstrip()
+    if "rather not hear" not in body.lower() and "unsubscribe" not in body.lower():
+        body += "\n\n" + OPT_OUT
+    msg["Subject"] = ("Re: " + subj) if followup and not subj.lower().startswith("re:") else subj
+    msg["From"] = c["user"]
+    msg["To"] = r["contact"].strip()
+    mid = email.utils.make_msgid(domain=c["user"].split("@")[-1])
+    msg["Message-ID"] = mid
+    if followup and r.get("message_id"):
+        msg["In-Reply-To"] = r["message_id"]
+        msg["References"] = r["message_id"]
+    msg.set_content(body)
+    with smtplib.SMTP(c["host"], c["port"], timeout=30) as s:
+        s.starttls(context=ssl.create_default_context())
+        s.login(c["user"], c["password"])
+        s.send_message(msg)
+    return mid
+
+
+def check_inbox(uid: int) -> dict:
+    """Replies and bounces in the outreach Gmail (IMAP, same App Password). A reply or bounce stops that target."""
+    import imaplib
+    c = notify.smtp_config()
+    out = {"replied": 0, "bounced": 0}
+    if _problem() or "gmail" not in c["host"]:
+        return out
+    waiting = db.query("SELECT * FROM outreach WHERE user_id=? AND status IN ('sent','followed_up') AND contact_kind='email' AND sent IS NOT NULL", (uid,))
+    if not waiting:
+        return out
+    m = imaplib.IMAP4_SSL("imap.gmail.com", timeout=30)
+    try:
+        m.login(c["user"], c["password"])
+        m.select("INBOX", readonly=True)
+        for w in waiting:
+            addr = w["contact"].strip()
+            since = time.strftime("%d-%b-%Y", time.gmtime(w["sent"]))
+            typ, data = m.search(None, "FROM", f'"{addr}"', "SINCE", since)
+            if typ == "OK" and data and data[0].split():
+                db.execute("UPDATE outreach SET status='replied', followup_due=NULL WHERE id=?", (w["id"],))
+                notify.alert(uid, "links", f"{w['name']} replied to your link outreach", f"From {addr}. Open {c['user']} in Gmail to answer.", "#/outreach")
+                out["replied"] += 1
+                continue
+            typ, data = m.search(None, "FROM", '"mailer-daemon"', "SINCE", since, "BODY", f'"{addr}"')
+            if typ == "OK" and data and data[0].split():
+                db.execute("UPDATE outreach SET status='bounced', followup_due=NULL, check_note=? WHERE id=?",
+                           (f"Email to {addr} bounced: find another address", w["id"]))
+                out["bounced"] += 1
+    finally:
+        try:
+            m.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def auto_step(uid: int, force: bool = False) -> dict:
+    """One run: read the inbox, then send at most one email (a due follow-up first, else the next new one)."""
+    ensure()
+    from . import google
+    s = auto_settings()
+    res = {"sent": None, "followup": None, "replied": 0, "bounced": 0, "skipped": None}
+    if not force and not (s["on"] and s["uid"] == uid):
+        res["skipped"] = "Auto-send is off."
+        return res
+    p = _problem()
+    if p:
+        res["skipped"] = p
+        return res
+    try:
+        res.update(check_inbox(uid))
+    except Exception as e:  # noqa: BLE001
+        print(f"[outreach inbox] {e}")
+    google.set_setting("outreach_auto_last", str(time.time()))
+    if not force and not in_hours():
+        res["skipped"] = "Outside sending hours (weekdays 8am-5pm Eastern)."
+        return res
+    if sent_today(uid) >= s["daily"]:
+        res["skipped"] = f"Daily limit reached ({s['daily']}). More go out tomorrow."
+        return res
+    now = time.time()
+    due = _followups(uid)
+    try:
+        if due:
+            r = due[0]
+            _send(r, followup=True)
+            db.execute("UPDATE outreach SET status='followed_up', followed_up=?, followup_due=NULL WHERE id=?", (now, r["id"]))
+            res["followup"] = r["name"]
+        else:
+            q = _sendable(uid)
+            if not q:
+                res["skipped"] = "Nothing ready to send."
+                return res
+            r = q[0]
+            mid = _send(r)
+            db.execute("UPDATE outreach SET status='sent', sent=?, followup_due=?, message_id=? WHERE id=?",
+                       (now, now + FOLLOWUP_DAYS * 86400, mid, r["id"]))
+            res["sent"] = r["name"]
+    except Exception as e:  # noqa: BLE001
+        msg = str(e)[:200]
+        res["skipped"] = f"Gmail didn't send it: {msg}"
+        if "Username and Password not accepted" in msg or "535" in msg:
+            google.set_setting("outreach_auto", "")
+            notify.alert(uid, "links", "Auto outreach paused: Gmail rejected the login",
+                         "Re-enter the 16-letter App Password in Settings → Email alerts, then turn auto-send back on.", "#/outreach")
+    return res
+
+
 def run_checks() -> None:
     """Weekly: check every target you've contacted that isn't live yet."""
     ensure()
@@ -164,10 +368,20 @@ def run_checks() -> None:
 
 
 async def loop() -> None:
+    """Hourly: auto-send (one email per run); every 6 hours: check whether links went live."""
+    from . import config
     await asyncio.sleep(120)
+    last_checks = 0.0
     while True:
         try:
-            await asyncio.to_thread(run_checks)
+            s = auto_settings()
+            if s["on"] and s["uid"] and config.JOBS_ENABLED:
+                r = await asyncio.to_thread(auto_step, s["uid"])
+                if r["sent"] or r["followup"]:
+                    print(f"[outreach auto] sent: {r['sent'] or ''} follow-up: {r['followup'] or ''}")
+            if time.time() - last_checks > 6 * 3600:
+                await asyncio.to_thread(run_checks)
+                last_checks = time.time()
         except Exception as e:  # noqa: BLE001
             print(f"[outreach] {e}")
-        await asyncio.sleep(6 * 3600)
+        await asyncio.sleep(3600)

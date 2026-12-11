@@ -539,11 +539,29 @@ views.jobphotos = async () => {
 };
 
 // ---------- Link Building: local backlink outreach, sent by the owner one at a time, links checked weekly ----------
+const autoCard = (a) => {
+  const warn = [a.no_draft ? `${a.no_draft} target${a.no_draft > 1 ? "s have" : " has"} an email address but no email written yet` : "",
+    a.no_email ? `${a.no_email} only ha${a.no_email > 1 ? "ve" : "s"} a contact form (send those by hand)` : ""].filter(Boolean);
+  return `<div class="card" id="obAuto" style="margin-bottom:14px;${a.on ? "border:2px solid #22a06b" : ""}">
+    <div class="card-head"><h2 style="margin:0">🤖 Auto-send ${a.on ? '<span class="chip transactional">On</span>' : '<span class="chip">Off</span>'}</h2>
+      ${a.owner ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label style="font-size:13px;display:flex;gap:6px;align-items:center">Per day
+        <select id="obDaily">${Array.from({ length: a.max }, (_, i) => i + 1).map((n) => `<option ${n === a.daily ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        <button class="btn secondary small" id="obRun" ${a.problem ? "disabled" : ""} title="Send the next one right now">Send next now</button>
+        <button class="btn small ${a.on ? "secondary" : ""}" id="obToggle" ${a.problem && !a.on ? "disabled" : ""}>${a.on ? "Turn off" : "Turn on"}</button></div>` : ""}</div>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">Sends from <b>${esc(a.from)}</b>, one email an hour on weekdays 8am–5pm (Eastern), up to ${a.daily} a day, so it looks like you sending them one by one.
+      If there's no answer after 5 days it sends one short follow-up in the same thread. A reply or a bounce stops it for that target, and you get an alert.</p>
+    ${a.problem ? `<div class="card vol-note" style="margin-top:10px">⚠ ${esc(a.problem)} <a href="#/settings">Open Settings</a></div>` : ""}
+    <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:10px"><span><b>${a.queued}</b> ready to send</span><span><b>${a.followups_due}</b> follow-ups due</span>
+      <span><b>${a.sent_today}</b> of ${a.daily} sent in the last 24h</span><span class="muted">${a.last_run ? "Last run " + ago(a.last_run) : "Hasn't run yet"}${a.on && !a.in_hours ? " · waiting for sending hours" : ""}</span></div>
+    ${warn.length ? `<div class="muted" style="font-size:12px;margin-top:6px">Not included: ${esc(warn.join("; "))}.</div>` : ""}
+    ${!a.owner ? '<div class="muted" style="font-size:12px;margin-top:6px">Only the account owner can turn this on (it sends from their Gmail).</div>' : ""}</div>`;
+};
+
 views.outreach = async () => {
   view.innerHTML = loading("Loading…");
-  let d; try { d = await api("/api/outreach"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  let d, au; try { [d, au] = await Promise.all([api("/api/outreach"), api("/api/outreach/auto").catch(() => null)]); } catch (e) { view.innerHTML = errorBox(e); return; }
   const L = { todo: ["Not contacted", ""], drafted: ["Draft ready", "warning"], sent: ["Sent", "informational"], followed_up: ["Followed up", "informational"],
-    replied: ["Replied", "commercial"], live: ["Link live ✓", "transactional"], declined: ["Declined", "error"], stop: ["Said stop", "error"] };
+    replied: ["Replied", "commercial"], live: ["Link live ✓", "transactional"], declined: ["Declined", "error"], stop: ["Said stop", "error"], bounced: ["Bounced", "error"] };
   const c = d.counts, items = d.items, due = items.filter((x) => x.followup_now);
   const card = (x) => {
     const [lab, cls] = L[x.status] || [x.status, ""];
@@ -563,7 +581,7 @@ views.outreach = async () => {
         ${!["live", "stop", "declined"].includes(x.status) ? `<button class="btn secondary small" data-ck="${x.id}">Check for link</button><button class="btn secondary small" data-st="${x.id}" data-v="declined">Declined</button><button class="btn secondary small" data-st="${x.id}" data-v="stop" title="They asked not to be contacted">Said stop</button>` : ""}
       </div></div>`;
   };
-  view.innerHTML = `<div class="page-head"><h1>Link Building</h1><p class="muted">Local sites that could link to you: chambers, sponsors, news, community groups. Each one has a personal email ready. <b>Send them yourself, one or two a day, from your own mailbox</b> (that's what keeps them out of spam), then click <b>I sent it</b>. RankScope reminds you to follow up after ${5} days and checks every week whether your link went live.</p></div>
+  view.innerHTML = `<div class="page-head"><h1>Link Building</h1><p class="muted">Local sites that could link to you: chambers, sponsors, news, community groups. Each one has a personal email ready. ${au && au.on ? "<b>Auto-send is on</b>: RankScope sends them for you, one at a time, and follows up once after 5 days." : "Send them yourself one or two a day and click <b>I sent it</b>, or turn on <b>Auto-send</b> below."} Every week it checks whether your link went live.</p></div>${au ? autoCard(au) : ""}
     <div class="kpis">${[["Not contacted", c.todo + c.drafted], ["Waiting for reply", c.sent + c.followed_up], ["Replied", c.replied], ["Links live", c.live]].map(([l, n]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${n || 0}</div></div>`).join("")}</div>
     ${due.length ? `<div class="card" style="border:2px solid var(--warn,#f59e0b);margin-bottom:14px"><h2 style="margin:0">⏰ Follow-up due (${due.length})</h2><p class="muted" style="font-size:12px;margin:4px 0 0">One short, polite follow-up. If they don't answer that, move on.</p>${due.map(card).join("")}</div>` : ""}
     <div class="card"><div class="card-head"><h2>Targets (${items.length})</h2><div style="display:flex;gap:6px"><select id="obF"><option value="">All</option><option value="open">To contact</option><option value="wait">Waiting</option><option value="live">Live</option></select><button class="btn secondary small" id="obAdd">+ Add target</button></div></div>
@@ -574,6 +592,19 @@ views.outreach = async () => {
     view.querySelectorAll("[data-ck]").forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = "Checking…"; try { const r = await api(`/api/outreach/${b.dataset.ck}/check`, { method: "POST" }); toast(r.note); views.outreach(); } catch (e) { toast(e.message, true); b.disabled = false; } }));
   };
   wire();
+  if (au && au.owner) {
+    const setAuto = async (on) => { try { await api("/api/outreach/auto", { method: "POST", body: { on, daily: Number($("#obDaily").value) } }); toast(on ? "Auto-send is on." : "Auto-send is off."); views.outreach(); } catch (e) { toast(e.message, true); } };
+    $("#obToggle").onclick = () => {
+      if (!au.on && !confirm(`Turn on auto-send?\n\nRankScope will email your ${au.queued} ready targets from ${au.from}, up to ${$("#obDaily").value} a day, plus one follow-up each after 5 days.`)) return;
+      setAuto(!au.on);
+    };
+    $("#obDaily").onchange = () => { if (au.on) setAuto(true); };
+    $("#obRun").onclick = async () => {
+      $("#obRun").disabled = true; $("#obRun").textContent = "Sending…";
+      try { const r = await api("/api/outreach/auto/run", { method: "POST" }); toast(r.sent ? `Sent to ${r.sent}.` : r.followup ? `Follow-up sent to ${r.followup}.` : r.skipped || "Nothing sent.", !(r.sent || r.followup)); views.outreach(); }
+      catch (e) { toast(e.message, true); $("#obRun").disabled = false; $("#obRun").textContent = "Send next now"; }
+    };
+  }
   $("#obF").onchange = () => {
     const f = $("#obF").value, keep = { open: ["todo", "drafted"], wait: ["sent", "followed_up", "replied"], live: ["live"] }[f];
     $("#obList").innerHTML = items.filter((x) => !keep || keep.includes(x.status)).map(card).join("") || '<p class="muted">Nothing here.</p>';

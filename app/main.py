@@ -1959,6 +1959,32 @@ def outreach_delete(oid: int, user=User):
     return {"ok": True}
 
 
+class OutreachAutoIn(BaseModel):
+    on: bool
+    daily: int | None = Field(default=None, ge=1, le=outreach.DAILY_MAX)
+
+
+@app.get("/api/outreach/auto")
+def outreach_auto_get(user=User):
+    return {**outreach.auto_status(user["id"]), "owner": bool(user["is_admin"])}
+
+
+@app.post("/api/outreach/auto")
+def outreach_auto_set(body: OutreachAutoIn, user=User):
+    _admin(user)  # sends from the owner's Gmail
+    if body.on and outreach._problem():
+        raise HTTPException(400, outreach._problem())
+    return {**outreach.set_auto(user["id"], body.on, body.daily), "owner": True}
+
+
+@app.post("/api/outreach/auto/run")
+async def outreach_auto_run(user=User):
+    """Send the next one now (ignores sending hours, still respects the daily limit)."""
+    _admin(user)
+    r = await _run(outreach.auto_step, user["id"], True)
+    return {**r, "status": outreach.auto_status(user["id"])}
+
+
 @app.post("/api/outreach/{oid}/check")
 async def outreach_check(oid: int, user=User):
     try:
