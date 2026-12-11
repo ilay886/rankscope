@@ -56,7 +56,8 @@ async function api(path, opts = {}) {
 function loc() {
   const code = Number($("#locSelect").value);
   const l = STATUS.locations.find((x) => x.code === code);
-  return { location: code, language: l ? l.lang : STATUS.default_language };
+  const area = store.get("area:" + code, null);  // optional city / ZIP inside the country (picker in explorer.js)
+  return { location: code, language: l ? l.lang : STATUS.default_language, ...(area ? { area: area.name } : {}) };
 }
 const qs = (o) => new URLSearchParams(o).toString();
 function hashParams() {
@@ -240,9 +241,9 @@ views.tracking = async (p) => {
           <button class="btn">Create &amp; check rankings</button>
         </form></div>
     </div>`;
-  const recBody = () => ({ domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  const recBody = () => ({ ...loc(), domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean) });
   const ST = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
-  areaPicker($("#pareaK"), $("#parea"), $("#pareaL"));
+  areaPicker($("#pareaK"), $("#parea"), $("#pareaL")); prefillArea($("#pareaK"), $("#parea"));
   const areaName = (v) => { const m = (v || "").trim().match(/^(.+?),\s*([A-Za-z]{2})$/); return m && ST[m[2].toUpperCase()] ? `${m[1].trim()},${ST[m[2].toUpperCase()]},United States` : (v || "").trim(); };
   $("#pFindC").onclick = async () => {
     if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
@@ -1119,7 +1120,7 @@ views.serp = async (p) => {
   $("#out").innerHTML = loading("Searching…");
   try {
     const r = await api(`/api/serp?${qs({ keyword: p.q, ...loc() })}`);
-    $("#out").innerHTML = `${r.ai_overview ? `<div class="card aio-card"><h2>✨ Google AI Overview</h2><div id="aioT" class="aio-text"></div>${r.ai_overview.references.length ? `<p class="muted" style="font-size:12px;margin-bottom:4px">Sources Google's AI cites:</p><div class="recent">${r.ai_overview.references.map((x) => `<a href="${esc(x.url || "#")}" target="_blank" rel="noopener">${esc(x.domain || x.title)}</a>`).join("")}</div>` : ""}</div>` : ""}
+    $("#out").innerHTML = `${areaChip(r.area)}${r.ai_overview ? `<div class="card aio-card"><h2>✨ Google AI Overview</h2><div id="aioT" class="aio-text"></div>${r.ai_overview.references.length ? `<p class="muted" style="font-size:12px;margin-bottom:4px">Sources Google's AI cites:</p><div class="recent">${r.ai_overview.references.map((x) => `<a href="${esc(x.url || "#")}" target="_blank" rel="noopener">${esc(x.domain || x.title)}</a>`).join("")}</div>` : ""}</div>` : ""}
       ${r.features && r.features.length ? `<div class="card" style="font-size:13px;margin-bottom:16px"><b>On this results page:</b> ${r.features.filter((f) => f !== "organic").map((f) => `<span class="chip">${esc(f.replace(/_/g, " "))}</span>`).join(" ")}</div>` : ""}
       <div class="card"><div id="t"></div>${srcNote(r.source.startsWith("Google") ? `Real Google results via DataForSEO (${r.total ? num(r.total) + " results in total" : "top 100"}).` : `Results from ${esc(r.source)}. Google doesn't offer free search results, so positions can differ a little from Google. For your own site's real Google positions use <a href="#/gsc">Search Console</a>.`)}</div>`;
     if (r.ai_overview && $("#aioT")) mdInto($("#aioT"), r.ai_overview.text || "");
@@ -1167,14 +1168,15 @@ views.kwoverview = async (p) => {
   let r; try { r = await api(`/api/tools/keyword?${qs({ q: p.q, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
   const tr = r.trend || [];
   const kdTxt = r.kd == null ? "" : r.kd < 15 ? "Very easy" : r.kd < 30 ? "Easy" : r.kd < 50 ? "Possible" : r.kd < 70 ? "Difficult" : "Very hard";
-  $("#out").innerHTML = `<div class="kpis">${kpi("Volume", fmt(r.volume), "searches / month", true)}${kpi("Keyword difficulty", r.kd ?? "—", kdTxt)}${kpi("CPC", r.cpc == null ? "—" : "$" + r.cpc, "cost per click on Google Ads")}${kpi("Competition", r.competition || "—", "for ads")}${kpi("Intent", r.intent || "—")}${kpi("Results", fmt(r.results), "pages on Google")}</div>
+  $("#out").innerHTML = `${areaChip(r.area)}${r.local_error ? `<p class="muted">Local searches unavailable: ${esc(r.local_error)}</p>` : ""}<div class="kpis">${kpi("Volume", fmt(r.volume), "searches / month, whole country", true)}${r.area ? kpi("Local searches", r.local_volume == null ? "—" : fmt(r.local_volume), `/ month from ${esc(r.area)}`, true) : ""}${kpi("Keyword difficulty", r.kd ?? "—", kdTxt)}${kpi("CPC", r.cpc == null ? "—" : "$" + r.cpc, "cost per click on Google Ads")}${kpi("Competition", r.competition || "—", "for ads")}${kpi("Intent", r.intent || "—")}${kpi("Results", fmt(r.results), "pages on Google")}</div>
     <div class="grid g2"><div class="card"><h2>Trend (12 months)</h2><div style="height:160px"><canvas id="kwTr"></canvas></div>
       <p class="muted" style="font-size:12px">SERP features: ${(r.serp_features || r.features_live || []).map((f) => `<span class="chip">${esc(f.replace(/_/g, " "))}</span>`).join(" ") || "—"}</p></div>
-    <div class="card"><h2>Top 10 on Google</h2>${r.local_pack && r.local_pack.length ? `<p class="muted" style="font-size:12px">Map pack: ${r.local_pack.map((x) => esc(x.title)).join(" · ")}</p>` : ""}
+    <div class="card"><h2>Top 10 on Google${r.area ? ` <span class="muted" style="font-size:12px;font-weight:500">from ${esc(r.area)}</span>` : ""}</h2>${r.local_pack && r.local_pack.length ? `<p class="muted" style="font-size:12px">Map pack: ${r.local_pack.map((x) => esc(x.title)).join(" · ")}</p>` : ""}
       <ol style="margin:0;padding-left:18px">${r.serp.map((x) => `<li style="margin:4px 0"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.domain)}</a><div class="muted" style="font-size:11px">${esc(x.domain)}</div></li>`).join("")}</ol></div></div>
     <div class="grid g2"><div class="card"><h2>Keyword variations</h2><div id="kwV"></div></div><div class="card"><h2>Questions</h2><div id="kwQ"></div></div></div>`;
   if (window.Chart && tr.length) new Chart($("#kwTr"), { type: "bar", data: { labels: tr.map((_, i) => i + 1), datasets: [{ data: tr, backgroundColor: "#ff642d" }] }, options: { plugins: { legend: { display: false } }, scales: { x: { display: false } }, maintainAspectRatio: false } });
-  const cols = [{ key: "keyword", label: "Keyword", render: (x) => `<a href="#/kwoverview?q=${encodeURIComponent(x.keyword)}">${esc(x.keyword)}</a>` }, { key: "volume", label: "Volume", num: true, render: (x) => num(x.volume) }, { key: "kd", label: "KD %", num: true, render: (x) => kd(x.kd) }];
+  const cols = [{ key: "keyword", label: "Keyword", render: (x) => `<a href="#/kwoverview?q=${encodeURIComponent(x.keyword)}">${esc(x.keyword)}</a>` }, { key: "volume", label: "Volume", num: true, render: (x) => num(x.volume) },
+    ...(r.area ? [{ key: "local_volume", label: "Local", num: true, render: (x) => num(x.local_volume) }] : []), { key: "kd", label: "KD %", num: true, render: (x) => kd(x.kd) }];
   makeTable($("#kwV"), { csv: `${r.keyword}-variations`, rows: r.variations, pageSize: 15, empty: "None found", columns: cols });
   makeTable($("#kwQ"), { csv: `${r.keyword}-questions`, rows: r.questions, pageSize: 15, empty: "No questions found", columns: cols });
 };
@@ -1406,7 +1408,10 @@ views.keywords = async (p) => {
   const s = r.seed;
   const lists = { suggestions: r.suggestions, related: r.related, questions: r.questions };
   if (r.volumes) cols.splice(cols.findIndex((c) => c.key === "popularity"), 1);
-  out.innerHTML = `
+  if (r.area) cols.splice(cols.findIndex((c) => c.key === "volume") + 1, 0, { key: "local_volume", label: "Local", num: true, render: (x) => num(x.local_volume), title: `Monthly searches from ${r.area}` });
+  const seedLocal = r.area ? (r.suggestions.find((i) => i.keyword === s.keyword) || {}).local_volume : null;
+  out.innerHTML = `${areaChip(r.area)}${r.local_error ? `<p class="muted">Local searches unavailable: ${esc(r.local_error)}</p>` : ""}
+    ${r.area ? `<div class="kpis">${kpi(`Searches from ${esc(r.area)}`, seedLocal == null ? "—" : num(seedLocal), "per month · Google Ads data for this place", true)}</div>` : ""}
     ${r.volumes && s.volume != null ? `<div class="kpis">${kpi("Search volume", num(s.volume), "per month · Google Keyword Planner", true)}${kpi("Keyword difficulty", `<span id="seedKd">…</span>`, "authority of page-1 sites")}${kpi("CPC", s.cpc != null ? "$" + s.cpc.toFixed(2) : "—", s.competition ? s.competition + " ad competition" : "")}${kpi("12-month trend", s.trend && s.trend.length ? spark(s.trend, 120, 32) : "—", "")}</div>` : ""}
     ${r.volumes ? "" : volNote()}${r.kp_error ? errorBox(r.kp_error) : ""}
     <div class="card" style="margin-bottom:16px;font-size:13px">Real searches people type on Google, ${r.volumes ? "with Google's own search volumes" : "most popular first"}. ${r.gsc_connected
@@ -1761,7 +1766,7 @@ function areaPicker(kindSel, input, list) {
   const fill = () => {
     clearTimeout(tmr);
     if (kindSel.value === "country") { input.value = ""; input.disabled = true; input.placeholder = "Whole country"; return; }
-    input.disabled = false; input.placeholder = { city: "Start typing, e.g. Philadelphia", county: "e.g. Bucks County", state: "e.g. Pennsylvania" }[kindSel.value] || "";
+    input.disabled = false; input.placeholder = { city: "Start typing, e.g. Philadelphia", zip: "e.g. 19103", county: "e.g. Bucks County", state: "e.g. Pennsylvania" }[kindSel.value] || "";
     const q = input.value.split(",")[0].trim();
     if (q.length < 2) return;
     tmr = setTimeout(async () => {
@@ -1780,7 +1785,7 @@ views.projects = async (p = {}) => {
       <label>Website<input type="text" id="pdomain" placeholder="example.com" required></label>
       <label>Project name<input type="text" id="pname" placeholder="optional"></label>
       <label>Competitors (up to 5, one per line)<textarea id="pcomp" style="min-height:80px" placeholder="competitor1.com&#10;competitor2.co.il"></textarea></label>
-      <label>Main area (for local businesses)<span style="display:flex;gap:6px"><select id="pareaK" style="width:auto"><option value="city">City</option><option value="county">County</option><option value="state">State</option><option value="country">Whole country</option></select>
+      <label>Main area (for local businesses)<span style="display:flex;gap:6px"><select id="pareaK" style="width:auto"><option value="city">City</option><option value="zip">ZIP code</option><option value="county">County</option><option value="state">State</option><option value="country">Whole country</option></select>
         <input type="text" id="parea" list="pareaL" placeholder="Start typing, e.g. Philadelphia" autocomplete="off" style="flex:1"></span><datalist id="pareaL"></datalist>
         <span class="muted" style="font-size:12px;font-weight:400">Optional. Rankings, competitors and keyword ideas use searches from this place.</span></label>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn secondary small" id="pFindC">🔍 Find my competitors</button>
@@ -1790,9 +1795,9 @@ views.projects = async (p = {}) => {
       <label>Device<select id="pdev"><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select></label>
       <div><button class="btn">Create project</button></div>
       <p class="muted" style="font-size:12px;margin:0">Country: ${esc($("#locSelect").selectedOptions[0]?.text || "")} (change it at the top right).</p></form></div></div>`;
-  const recBody = () => ({ domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean), ...loc() });
+  const recBody = () => ({ ...loc(), domain: $("#pdomain").value.trim(), area: areaName($("#parea").value), competitors: $("#pcomp").value.split(/\n|,/).map((x) => x.trim()).filter(Boolean) });
   const ST = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
-  areaPicker($("#pareaK"), $("#parea"), $("#pareaL"));
+  areaPicker($("#pareaK"), $("#parea"), $("#pareaL")); prefillArea($("#pareaK"), $("#parea"));
   const areaName = (v) => { const m = (v || "").trim().match(/^(.+?),\s*([A-Za-z]{2})$/); return m && ST[m[2].toUpperCase()] ? `${m[1].trim()},${ST[m[2].toUpperCase()]},United States` : (v || "").trim(); };
   $("#pFindC").onclick = async () => {
     if (!$("#pdomain").value.trim()) return toast("Enter the website first", true);
@@ -1957,7 +1962,7 @@ async function projectSettings(pr, el) {
       <label>Keywords to track (one per line)<textarea id="skw" style="min-height:160px">${esc((pr.keywords || []).map((k) => k.keyword).join("\n"))}</textarea>
         <span class="muted" style="font-size:12px;font-weight:400">Add or delete lines, then Save. Deleting a keyword also deletes its ranking history.</span></label>
       <label>Competitors (up to 5, one per line)<textarea id="sc" style="min-height:100px">${esc(pr.competitors.join("\n"))}</textarea></label>
-      <label>Check rankings as someone in<span style="display:flex;gap:6px"><select id="sraK" style="width:auto"><option value="city">City</option><option value="county">County</option><option value="state">State</option><option value="country" ${pr.rank_area ? "" : "selected"}>Whole country</option></select>
+      <label>Check rankings as someone in<span style="display:flex;gap:6px"><select id="sraK" style="width:auto"><option value="city">City</option><option value="zip">ZIP code</option><option value="county">County</option><option value="state">State</option><option value="country" ${pr.rank_area ? "" : "selected"}>Whole country</option></select>
         <input type="text" id="sra" list="sraL" value="${esc(pr.rank_area || "")}" autocomplete="off" style="flex:1" ${pr.rank_area ? "" : 'disabled placeholder="Whole country"'}></span>
         <datalist id="sraL"></datalist>
         <span class="muted" style="font-size:12px;font-weight:400">Pick a city, county or state. Local searches like “roofer near me” differ by place, so set this to your main service area.</span></label>

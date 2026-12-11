@@ -542,14 +542,46 @@ def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, li
 
 # ---- Places to search from (free list from DataForSEO) ------------------------------------------
 _AREAS: dict[str, list[tuple]] = {}
-AREA_TYPES = {"City", "County", "State", "Country", "DMA Region", "Municipality", "Borough", "Region", "Province", "District", "Neighborhood"}
+AREA_TYPES = {"City", "County", "State", "Country", "DMA Region", "Municipality", "Borough", "Region", "Province", "District", "Neighborhood",
+              "Postal Code"}
+
+
+def _area_rows(iso: str) -> list[tuple]:
+    areas(iso, "", limit_=0)
+    return _AREAS[iso]
+
+
+def is_area(country_iso: str, name: str) -> bool:
+    """True if name is exactly one of DataForSEO's place names for that country (city, ZIP, county, state...)."""
+    n = (name or "").strip().lower()
+    return bool(n) and any(x[1].lower() == n for x in _area_rows((country_iso or "us").lower()))
+
+
+def area_label(name: str) -> str:
+    """'Philadelphia,Pennsylvania,United States' -> 'Philadelphia, Pennsylvania'; '19103,Pennsylvania,United States' -> 'ZIP 19103'."""
+    parts = [p.strip() for p in (name or "").split(",") if p.strip()]
+    if not parts:
+        return ""
+    if re.fullmatch(r"[0-9A-Z -]{3,10}", parts[0]) and any(c.isdigit() for c in parts[0]):
+        return f"ZIP {parts[0]}" + (f", {parts[1]}" if len(parts) > 2 else "")
+    return ", ".join(parts[:-1] if len(parts) > 1 else parts)
+
+
+def local_volumes(keywords: list[str], area: str, language: str = "en") -> dict[str, dict]:
+    """Monthly Google searches made from inside one place (city, ZIP, county...) — Google Ads data, one request per 1,000 keywords."""
+    kws = [k for k in dict.fromkeys(k.strip().lower() for k in keywords if k and k.strip()) if len(k) <= 80][:1000]
+    if not kws:
+        return {}
+    res = _call("POST", "/keywords_data/google_ads/search_volume/live",
+                [{"keywords": kws, "location_name": area, "language_code": language or "en"}], "Local keyword volumes", 24 * 30)
+    return {it["keyword"].lower(): _kinfo({**it, "competition_level": it.get("competition")}) for it in res or [] if it.get("keyword")}
 
 
 def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[dict]:
-    """Cities, counties, states and the country itself, by name. DataForSEO's locations list is free."""
+    """Cities, ZIP codes, counties, states and the country itself, by name. DataForSEO's locations list is free."""
     iso = (country_iso or "us").lower()
     if iso not in _AREAS:
-        ck = "dfs|areas|" + iso
+        ck = "dfs|areas2|" + iso  # v2: includes ZIP codes
         hit = db.query_one("SELECT created, payload FROM api_cache WHERE key=?", (ck,))
         if hit and time.time() - hit["created"] < 30 * 86400:
             rows = [tuple(x) for x in json.loads(hit["payload"])]
@@ -562,12 +594,21 @@ def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[di
                     if (x.get("location_type") or "") in AREA_TYPES]
             db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (ck, time.time(), json.dumps(rows)))
         _AREAS[iso] = rows
+    if not limit_:
+        return []
     ql = q.lower().strip()
-    want = {"city": {"City", "Municipality", "Borough", "Neighborhood"}, "county": {"County", "District"},
-            "state": {"State", "Region", "Province"}, "country": {"Country"}, "dma": {"DMA Region"}}.get(kind.lower(), AREA_TYPES)
-    hits = [x for x in _AREAS[iso] if x[2] in want and (not ql or ql in x[1].lower())]
-    hits.sort(key=lambda x: (not x[1].lower().startswith(ql), len(x[1])))
-    return [{"code": c, "name": n, "type": t} for c, n, t in hits[:limit_]]
+    kinds = {"city": {"City", "Municipality", "Borough", "Neighborhood"}, "county": {"County", "District"}, "zip": {"Postal Code"},
+             "state": {"State", "Region", "Province"}, "country": {"Country"}, "dma": {"DMA Region"}}
+    if not kind and ql and ql[0].isdigit():
+        kind = "zip"  # typing digits means a ZIP code
+    want = kinds.get(kind.lower(), AREA_TYPES - ({"Postal Code"} if not ql else set()))
+    if kind.lower() == "zip" or ql[:1].isdigit():
+        hits = [x for x in _AREAS[iso] if x[2] in want and x[1].lower().startswith(ql)]  # ZIPs: match from the start
+    else:
+        hits = [x for x in _AREAS[iso] if x[2] in want and (not ql or ql in x[1].lower())]
+    order = {"City": 0, "Postal Code": 0, "County": 1, "DMA Region": 2, "State": 3, "Country": 4}
+    hits.sort(key=lambda x: (not x[1].lower().startswith(ql), order.get(x[2], 1), len(x[1])))
+    return [{"code": c, "name": n, "type": t, "label": area_label(n)} for c, n, t in hits[:limit_]]
 
 
 def ranked_changes(target: str, location: int, language: str | None = None, limit_: int = 1000) -> tuple[list[dict], int]:

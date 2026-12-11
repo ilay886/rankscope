@@ -297,6 +297,66 @@ async function seTabCompetitors(d, out, live) {
   document.addEventListener("keydown", (e) => { if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName || "") && !document.activeElement?.isContentEditable) { e.preventDefault(); q.focus(); } });
 })();
 
+// ---------- city / ZIP targeting (top bar) ----------
+const areaKey = () => "area:" + $("#locSelect").value;
+const areaNow = () => store.get(areaKey(), null);
+// small chip a view can show above its results: "📍 Results for Philadelphia, Pennsylvania"
+const areaChip = (label) => (label ? `<div class="area-chip">📍 Results as searched from <b>${esc(label)}</b> <a href="#" onclick="setArea(null);return false">use whole country</a></div>` : "");
+function setArea(a) {
+  store.set(areaKey(), a || null);
+  drawAreaBtn(); route();
+}
+// new-project forms start with the area chosen in the top bar
+function prefillArea(kindSel, input) {
+  const a = areaNow();
+  if (!a || !kindSel || !input || input.value) return;
+  kindSel.value = { "Postal Code": "zip", County: "county", District: "county", State: "state", Region: "state", Province: "state" }[a.type] || "city";
+  input.disabled = false;
+  input.value = a.name;
+}
+function drawAreaBtn() {
+  const a = STATUS && $("#locSelect").value ? areaNow() : null;
+  if (!$("#areaLbl")) return;
+  $("#areaLbl").textContent = a ? a.label : "Whole country";
+  $("#areaBtn").classList.toggle("on", !!a);
+}
+(function areaPicker() {
+  const btn = $("#areaBtn"), pop = $("#areaPop"), q = $("#areaQ"), list = $("#areaList");
+  if (!btn) return;
+  let timer, seq = 0, items = [], sel = -1;
+  const draw = () => {
+    const cur = areaNow();
+    list.innerHTML = (cur ? `<a class="area-opt" data-i="-2"><span>🌐</span>Whole country<small>clear</small></a>` : "")
+      + (items.length ? items.map((x, i) => `<a class="area-opt ${i === sel ? "on" : ""}" data-i="${i}"><span>${x.type === "Postal Code" ? "#" : "📍"}</span>${esc(x.label)}<small>${esc(x.type === "Postal Code" ? "ZIP" : x.type)}</small></a>`).join("")
+        : `<div class="area-empty">${q.value.trim() ? "No places match." : "Start typing a city, county or ZIP code."}</div>`);
+    list.querySelectorAll("[data-i]").forEach((a) => (a.onmousedown = (e) => { e.preventDefault(); pick(Number(a.dataset.i)); }));
+  };
+  const pick = (i) => { pop.classList.add("hidden"); if (i === -2) return setArea(null); const x = items[i]; if (x) setArea({ name: x.name, label: x.label, type: x.type }); };
+  const search = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const v = q.value.trim(), mine = ++seq;
+      if (!v) { items = []; sel = -1; return draw(); }
+      try {
+        const r = await api(`/api/areas?${qs({ q: v, location: $("#locSelect").value })}`);
+        if (mine !== seq) return;
+        items = r.items.filter((x) => x.type !== "Country").slice(0, 12); sel = items.length ? 0 : -1;
+      } catch (e) { if (mine !== seq) return; items = []; list.innerHTML = `<div class="area-empty">${esc(e.message)}</div>`; return; }
+      draw();
+    }, 200);
+  };
+  btn.onclick = () => { const open = pop.classList.toggle("hidden") === false; if (open) { q.value = ""; items = []; sel = -1; draw(); q.focus(); } };
+  q.addEventListener("input", search);
+  q.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) { sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; draw(); } }
+    else if (e.key === "Enter") { e.preventDefault(); if (sel >= 0) pick(sel); }
+    else if (e.key === "Escape") pop.classList.add("hidden");
+  });
+  document.addEventListener("mousedown", (e) => { if (!$("#areaPick").contains(e.target)) pop.classList.add("hidden"); });
+  $("#locSelect").addEventListener("change", drawAreaBtn);
+  const wait = setInterval(() => { if (typeof STATUS !== "undefined" && STATUS && $("#locSelect").value) { clearInterval(wait); drawAreaBtn(); } }, 200);
+})();
+
 // ---------- sidebar groups: remember open/closed, always open the group of the current page ----------
 (function navGroups() {
   const saved = store.get("navGroups", {});

@@ -475,11 +475,43 @@ def keyword_overview(body: KeywordOverviewIn, user=User):
                                                                               "gsc_position": mine[k]["position"]} if k in mine else {})} for k in kws]}
 
 
+def _area(area: str, location: int) -> str | None:
+    """A city / ZIP / county to target inside the country database, validated against DataForSEO's place list."""
+    area = (area or "").strip()[:150]
+    if not area:
+        return None
+    if not dfs.ready():
+        raise HTTPException(400, "City and ZIP targeting uses DataForSEO. Connect it in Settings, or switch the area back to the whole country.")
+    iso = next((l["gl"] for l in LOCATIONS if l["code"] == location), "us")
+    try:
+        ok = dfs.is_area(iso, area)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Couldn't check that place: {e}") from e
+    if not ok:
+        raise HTTPException(400, f"“{area}” isn't a place in this country's database. Pick one from the list.")
+    return area
+
+
+def _add_local(rows: list[dict], area: str | None, language: str) -> str | None:
+    """Adds local_volume (searches from inside the area) to each row. Returns an error note, if any."""
+    if not area or not rows:
+        return None
+    try:
+        lv = dfs.local_volumes([r["keyword"] for r in rows[:1000]], area, language)
+    except dfs.DFSError as e:
+        return str(e)
+    for r in rows:
+        v = lv.get(r["keyword"].lower())
+        r["local_volume"] = v.get("volume") if v else None
+    return None
+
+
 @app.get("/api/keywords/research")
-def keyword_research(seed: str, location: int = DEF_LOC, language: str = DEF_LANG, user=User):
+def keyword_research(seed: str, location: int = DEF_LOC, language: str = DEF_LANG, area: str = "", user=User):
     seed = seed.strip().lower()
     if not seed:
         raise HTTPException(400, "Enter a seed keyword")
+    area = _area(area, location)
     _remember(user, "keywords", seed)
     country = next((l["gl"] for l in LOCATIONS if l["code"] == location), "us")
     f1 = pool.submit(free.keyword_ideas, seed, language, country)
@@ -525,7 +557,9 @@ def keyword_research(seed: str, location: int = DEF_LOC, language: str = DEF_LAN
             m = mine[i["keyword"]]
             i.update({"gsc_impressions": m["impressions"], "gsc_clicks": m["clicks"], "gsc_position": m["position"]})
     seed_mine = mine.get(seed)
+    local_error = _add_local(ideas, area, language)
     return {
+        "area": area and dfs.area_label(area), "local_error": local_error,
         "gsc_connected": bool(google.connection(user["id"])), "volumes": market.volumes_ready(user["id"]), "kp_error": kp_error,
         "seed": {"keyword": seed, "intent": free.intent_guess(seed), **next(({k: v for k, v in i.items() if k in ("volume", "cpc", "competition", "trend", "kd")} for i in ideas if i["keyword"] == seed), {}),
                  "gsc_impressions": seed_mine["impressions"] if seed_mine else None,
@@ -537,13 +571,16 @@ def keyword_research(seed: str, location: int = DEF_LOC, language: str = DEF_LAN
 
 
 @app.get("/api/serp")
-def serp(keyword: str, location: int = DEF_LOC, pages: int = Query(2, ge=1, le=3), user=User):
+def serp(keyword: str, location: int = DEF_LOC, pages: int = Query(2, ge=1, le=3), area: str = "", user=User):
     _remember(user, "serp", keyword)
+    area = _area(area, location)
     if dfs.ready():
         try:
-            r = dfs.serp(keyword.strip(), location, ai_overview=True)
-            return {**r, "source": "Google (DataForSEO)"}
+            r = dfs.serp(keyword.strip(), location, ai_overview=True, area=area)
+            return {**r, "source": "Google (DataForSEO)", "area": area and dfs.area_label(area)}
         except dfs.DFSError as e:
+            if area:
+                raise HTTPException(400, str(e)) from e  # don't silently show country-wide results for a city search
             print(f"[dataforseo] {e}")
     return {"items": freeweb.web_search(keyword.strip(), location, pages), "source": "DuckDuckGo (Bing index)"}
 
@@ -992,8 +1029,9 @@ async def tool_organic(d: str, location: int = DEF_LOC, language: str = DEF_LANG
 
 
 @app.get("/api/tools/keyword")
-async def tool_keyword(q: str, location: int = DEF_LOC, language: str = DEF_LANG, user=User):
-    return await _dfs_run(lambda: semtools.overview(q, location, language))
+async def tool_keyword(q: str, location: int = DEF_LOC, language: str = DEF_LANG, area: str = "", user=User):
+    area = await _run(_area, area, location)
+    return await _dfs_run(lambda: semtools.overview(q, location, language, area))
 
 
 @app.get("/api/tools/strategy")
@@ -1066,7 +1104,7 @@ def mydomains_hide(body: MyDomainIn, user=User):
 async def areas_search(q: str = "", kind: str = "", location: int = DEF_LOC, user=User):
     iso = next((l["gl"] for l in LOCATIONS if l["code"] == location), "us")
     try:
-        return {"items": await _run(lambda: dfs.areas(iso, q, kind))}
+        return {"items": await _run(lambda: dfs.areas(iso, q[:80], kind[:10]))}
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"Couldn't load places: {e}")
 

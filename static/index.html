@@ -18,8 +18,8 @@
 <link rel="stylesheet" href="/static/vendor/leaflet.css">
 <script src="/static/vendor/leaflet.js"></script>
 <script src="/static/vendor/qrcode.js"></script>
-<link rel="stylesheet" href="/static/style.css?v=20261212a">
-<link rel="stylesheet" href="/static/theme.css?v=20261212a">
+<link rel="stylesheet" href="/static/style.css?v=20261212b">
+<link rel="stylesheet" href="/static/theme.css?v=20261212b">
 </head>
 <body>
 <div id="authScreen" class="auth-screen hidden"></div>
@@ -103,6 +103,10 @@
     <label class="loc">Database
       <select id="locSelect"></select>
     </label>
+    <div class="area-pick" id="areaPick"><button type="button" class="area-btn" id="areaBtn" title="Search as someone in a city or ZIP code">📍 <span id="areaLbl">Whole country</span></button>
+      <div class="area-pop hidden" id="areaPop"><input type="text" id="areaQ" placeholder="City or ZIP code, e.g. Philadelphia or 19103" autocomplete="off" aria-label="City or ZIP code">
+        <div id="areaList" class="area-list"></div>
+        <p class="area-note">Used for live Google results, the Maps pack, local search volumes and new tracking projects. Domain-wide numbers (traffic, keyword counts) stay country-wide: Google doesn't report those per city.</p></div></div>
   </header>
 
   <div class="print-head"><b>RankScope report</b> · <span id="printDate"></span></div>
@@ -110,11 +114,11 @@
 </main>
 
 <div id="toast" class="toast hidden"></div>
-<script src="/static/app.js?v=20261212a"></script>
-<script src="/static/ai.js?v=20261212a"></script>
-<script src="/static/more.js?v=20261212a"></script>
-<script src="/static/team.js?v=20261212a"></script>
-<script src="/static/local2.js?v=20261212a"></script>
-<script src="/static/explorer.js?v=20261212a"></script>
+<script src="/static/app.js?v=20261212b"></script>
+<script src="/static/ai.js?v=20261212b"></script>
+<script src="/static/more.js?v=20261212b"></script>
+<script src="/static/team.js?v=20261212b"></script>
+<script src="/static/local2.js?v=20261212b"></script>
+<script src="/static/explorer.js?v=20261212b"></script>
 </body>
 </html>

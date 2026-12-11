@@ -30,15 +30,27 @@ def organic(target: str, location: int, language: str | None) -> dict:
 
 
 # ---- Keyword Overview ---------------------------------------------------------------------------
-def overview(keyword: str, location: int, language: str | None) -> dict:
+def overview(keyword: str, location: int, language: str | None, area: str | None = None) -> dict:
+    """area: a city / ZIP inside the country. Volume, KD and ideas stay country-wide (that's all Google gives per keyword
+    database); the live results, Maps pack and a "searches from this area" number become local."""
     k = keyword.strip().lower()
     ov = dfs.keyword_overview(k, location, language)
     ideas = dfs.keyword_ideas(k, location, language, 300)
-    serp = dfs.serp(k, location, language, depth=10)
-    return {"keyword": k, **ov,
-            "variations": [x for x in ideas if x["keyword"] != k and not Q.match(x["keyword"])][:30],
-            "questions": [x for x in ideas if Q.match(x["keyword"])][:30],
-            "serp": serp["items"][:10], "local_pack": serp["local_pack"], "features_live": serp["features"]}
+    serp = dfs.serp(k, location, language, depth=10, area=area)
+    out = {"keyword": k, **ov,
+           "variations": [x for x in ideas if x["keyword"] != k and not Q.match(x["keyword"])][:30],
+           "questions": [x for x in ideas if Q.match(x["keyword"])][:30],
+           "serp": serp["items"][:10], "local_pack": serp["local_pack"], "features_live": serp["features"]}
+    if area:
+        out["area"] = dfs.area_label(area)
+        try:
+            lv = dfs.local_volumes([k] + [x["keyword"] for x in out["variations"] + out["questions"]], area, dfs._lang(location, language))
+            out["local_volume"] = (lv.get(k) or {}).get("volume")
+            for x in out["variations"] + out["questions"]:
+                x["local_volume"] = (lv.get(x["keyword"].lower()) or {}).get("volume")
+        except dfs.DFSError as e:
+            out["local_error"] = str(e)
+    return out
 
 
 # ---- Keyword Strategy Builder & Topic Research ----------------------------------------------------
