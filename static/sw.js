@@ -1,6 +1,6 @@
 // RankScope app shell: lets phones and computers install RankScope as an app.
 // Data always comes live from the server; only the static files are cached for a faster start.
-const CACHE = "rankscope-v1";
+const CACHE = "rankscope-v2";  // bump on big releases: old cached script versions are dropped on activate
 self.addEventListener("install", (e) => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(
   caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

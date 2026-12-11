@@ -18,7 +18,8 @@
 <link rel="stylesheet" href="/static/vendor/leaflet.css">
 <script src="/static/vendor/leaflet.js"></script>
 <script src="/static/vendor/qrcode.js"></script>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=20261212a">
+<link rel="stylesheet" href="/static/theme.css?v=20261212a">
 </head>
 <body>
 <div id="authScreen" class="auth-screen hidden"></div>
@@ -26,56 +27,65 @@
 <aside class="sidebar hidden" id="sidebar">
   <div class="brand"><span class="logo">◎</span> RankScope</div>
   <nav>
-    <a href="#/home" data-view="home"><i>⌂</i>Home</a>
-    <a href="#/copilot" data-view="copilot" class="ai-nav"><i>✨</i>AI SEO Copilot</a>
-    <a href="#/projects" data-view="projects"><i>▣</i>Projects</a>
-    <a href="#/alerts" data-view="alerts"><i>🔔</i>Alerts</a>
-    <div class="nav-label">Your website</div>
-    <a href="#/gsc" data-view="gsc"><i>G</i>Search Console</a>
-    <a href="#/ga" data-view="ga"><i>◔</i>Analytics</a>
-    <div class="nav-label">Competitive research</div>
-    <a href="#/overview" data-view="overview"><i>▦</i>Domain Overview</a>
-    <a href="#/organic" data-view="organic"><i>📊</i>Organic Rankings</a>
-    <a href="#/compare" data-view="compare"><i>⊞</i>Compare Domains</a>
-    <a href="#/estimate" data-view="estimate"><i>📈</i>Competitor Traffic</a>
-    <a href="#/pages" data-view="pages"><i>▤</i>Top Pages</a>
-    <a href="#/gap" data-view="gap"><i>⇄</i>Content Gap</a>
-    <a href="#/ads" data-view="ads"><i>$</i>Advertising Research</a>
-    <div class="nav-label">Keyword research</div>
-    <a href="#/kwoverview" data-view="kwoverview"><i>🔎</i>Keyword Overview</a>
-    <a href="#/keywords" data-view="keywords"><i>⌕</i>Keyword Magic</a>
-    <a href="#/strategy" data-view="strategy"><i>🧭</i>Keyword Strategy Builder</a>
-    <a href="#/topics" data-view="topics"><i>💡</i>Topic Research</a>
-    <a href="#/lists" data-view="lists"><i>☆</i>Keyword Manager</a>
-    <a href="#/content" data-view="content"><i>✍</i>Content Editor</a>
-    <a href="#/serp" data-view="serp"><i>☰</i>SERP Checker</a>
-    <div class="nav-label">Link building</div>
-    <a href="#/mydomains" data-view="mydomains"><i>🌐</i>My domains</a>
-    <a href="#/backlinks" data-view="backlinks"><i>⛓</i>Backlinks</a>
-    <a href="#/blaudit" data-view="blaudit"><i>☣</i>Backlink Audit</a>
-    <a href="#/linkgap" data-view="linkgap"><i>⋈</i>Backlink Gap</a>
-    <a href="#/outreach" data-view="outreach"><i>✉</i>Outreach</a>
-    <a href="#/listings" data-view="listings"><i>▦</i>All listings</a>
+    <div class="nav-top">
+      <a href="#/home" data-view="home"><i>⌂</i>Home</a>
+      <a href="#/copilot" data-view="copilot" class="ai-nav"><i>✨</i>AI SEO Copilot</a>
+      <a href="#/projects" data-view="projects"><i>▣</i>Projects</a>
+      <a href="#/alerts" data-view="alerts"><i>🔔</i>Alerts</a>
+    </div>
+    <details class="nav-group" data-g="site" open><summary>Your website</summary>
+      <a href="#/gsc" data-view="gsc"><i>G</i>Search Console</a>
+      <a href="#/ga" data-view="ga"><i>◔</i>Analytics</a>
+    </details>
+    <details class="nav-group" data-g="comp" open><summary>Competitive research</summary>
+      <a href="#/explorer" data-view="explorer"><i>◉</i>Site Explorer<span class="nav-new">NEW</span></a>
+      <a href="#/overview" data-view="overview"><i>▦</i>Domain Overview</a>
+      <a href="#/organic" data-view="organic"><i>📊</i>Organic Rankings</a>
+      <a href="#/compare" data-view="compare"><i>⊞</i>Compare Domains</a>
+      <a href="#/estimate" data-view="estimate"><i>📈</i>Competitor Traffic</a>
+      <a href="#/pages" data-view="pages"><i>▤</i>Top Pages</a>
+      <a href="#/gap" data-view="gap"><i>⇄</i>Content Gap</a>
+      <a href="#/ads" data-view="ads"><i>$</i>Advertising Research</a>
+    </details>
+    <details class="nav-group" data-g="kw" open><summary>Keyword research</summary>
+      <a href="#/kwoverview" data-view="kwoverview"><i>🔎</i>Keyword Overview</a>
+      <a href="#/keywords" data-view="keywords"><i>⌕</i>Keyword Magic</a>
+      <a href="#/strategy" data-view="strategy"><i>🧭</i>Keyword Strategy Builder</a>
+      <a href="#/topics" data-view="topics"><i>💡</i>Topic Research</a>
+      <a href="#/lists" data-view="lists"><i>☆</i>Keyword Manager</a>
+      <a href="#/content" data-view="content"><i>✍</i>Content Editor</a>
+      <a href="#/serp" data-view="serp"><i>☰</i>SERP Checker</a>
+    </details>
+    <details class="nav-group" data-g="links"><summary>Link building</summary>
+      <a href="#/mydomains" data-view="mydomains"><i>🌐</i>My domains</a>
+      <a href="#/backlinks" data-view="backlinks"><i>⛓</i>Backlinks</a>
+      <a href="#/blaudit" data-view="blaudit"><i>☣</i>Backlink Audit</a>
+      <a href="#/linkgap" data-view="linkgap"><i>⋈</i>Backlink Gap</a>
+      <a href="#/outreach" data-view="outreach"><i>✉</i>Outreach</a>
+      <a href="#/listings" data-view="listings"><i>▦</i>All listings</a>
       <a href="#/mapreport" data-view="mapreport"><i>📈</i>Map report</a>
-    <div class="nav-label">On-page &amp; tech SEO</div>
-    <a href="#/sensor" data-view="sensor"><i>📡</i>Sensor</a>
-    <a href="#/sitehealth" data-view="sitehealth"><i>🩺</i>All sites health</a>
-    <a href="#/audit" data-view="audit"><i>✓</i>Site Audit</a>
-    <a href="#/onpage" data-view="onpage"><i>✎</i>On-Page Checker</a>
-    <a href="#/index" data-view="index"><i>🗂</i>Index Checker</a>
-    <a href="#/speed" data-view="speed"><i>⚡</i>Page Speed</a>
-    <a href="#/monitor" data-view="monitor"><i>👁</i>Change Monitor</a>
-    <div class="nav-label">Local SEO</div>
-    <a href="#/local" data-view="local"><i>⌖</i>Local Businesses</a>
-    <a href="#/localkw" data-view="localkw"><i>🔎</i>Local Keyword Finder</a>
-    <a href="#/jobphotos" data-view="jobphotos"><i>📷</i>Job Photos</a>
-    <a href="#/gbpposts" data-view="gbpposts"><i>📣</i>Google Posts</a>
-    <a href="#/leads" data-view="leads"><i>✉</i>Website Leads</a>
-    <a href="#/local?tab=map" data-view="local" data-tab="map"><i>◎</i>Map Rank Tracker</a>
-    <a href="#/local?tab=reviews" data-view="local" data-tab="reviews"><i>★</i>Reviews</a>
-    <a href="#/local?tab=profile" data-view="local" data-tab="profile"><i>▣</i>Business Profile</a>
-    <a href="#/local?tab=listings" data-view="local" data-tab="listings"><i>☷</i>Listings</a>
-    <a href="#/local?tab=performance" data-view="local" data-tab="performance"><i>↗</i>Profile Performance</a>
+    </details>
+    <details class="nav-group" data-g="tech"><summary>On-page &amp; tech SEO</summary>
+      <a href="#/sensor" data-view="sensor"><i>📡</i>Sensor</a>
+      <a href="#/sitehealth" data-view="sitehealth"><i>🩺</i>All sites health</a>
+      <a href="#/audit" data-view="audit"><i>✓</i>Site Audit</a>
+      <a href="#/onpage" data-view="onpage"><i>✎</i>On-Page Checker</a>
+      <a href="#/index" data-view="index"><i>🗂</i>Index Checker</a>
+      <a href="#/speed" data-view="speed"><i>⚡</i>Page Speed</a>
+      <a href="#/monitor" data-view="monitor"><i>👁</i>Change Monitor</a>
+    </details>
+    <details class="nav-group" data-g="local"><summary>Local SEO</summary>
+      <a href="#/local" data-view="local"><i>⌖</i>Local Businesses</a>
+      <a href="#/localkw" data-view="localkw"><i>🔎</i>Local Keyword Finder</a>
+      <a href="#/jobphotos" data-view="jobphotos"><i>📷</i>Job Photos</a>
+      <a href="#/gbpposts" data-view="gbpposts"><i>📣</i>Google Posts</a>
+      <a href="#/leads" data-view="leads"><i>✉</i>Website Leads</a>
+      <a href="#/local?tab=map" data-view="local" data-tab="map"><i>◎</i>Map Rank Tracker</a>
+      <a href="#/local?tab=reviews" data-view="local" data-tab="reviews"><i>★</i>Reviews</a>
+      <a href="#/local?tab=profile" data-view="local" data-tab="profile"><i>▣</i>Business Profile</a>
+      <a href="#/local?tab=listings" data-view="local" data-tab="listings"><i>☷</i>Listings</a>
+      <a href="#/local?tab=performance" data-view="local" data-tab="performance"><i>↗</i>Profile Performance</a>
+    </details>
   </nav>
   <div class="user-box">
     <a href="#/settings" class="user-link" id="userLink"><span class="avatar" id="avatar">?</span><span><b id="userName"></b><small id="providerPill"></small></span></a>
@@ -86,7 +96,7 @@
 <main id="main" class="hidden">
   <header class="topbar">
     <button class="menu-btn" id="menuBtn" aria-label="Menu">☰</button>
-    <form id="gSearch" style="flex:1;max-width:560px;display:flex;margin-left:8px"><input type="text" id="gQ" placeholder="Enter domain, URL or keyword" autocomplete="off" style="flex:1;border-radius:8px 0 0 8px;height:36px"><button class="btn" style="border-radius:0 8px 8px 0;height:36px">Search</button></form>
+    <form id="gSearch" class="gs" autocomplete="off"><div class="gs-box"><span class="gs-type" id="gType">Domain or keyword</span><input type="text" id="gQ" placeholder="Enter a domain, URL or keyword" aria-label="Search"></div><button class="btn">Search</button><div class="gs-drop hidden" id="gDrop"></div></form>
     <div class="spacer"></div>
     <a href="#/alerts" class="bell" title="Alerts">🔔<span id="bellCount" class="badge hidden">0</span></a>
     <button class="btn secondary small" id="printBtn" title="Save this screen as a PDF report">⎙ PDF report</button>
@@ -100,10 +110,11 @@
 </main>
 
 <div id="toast" class="toast hidden"></div>
-<script src="/static/app.js?v=20261210d"></script>
-<script src="/static/ai.js?v=20261210d"></script>
-<script src="/static/more.js?v=20261210d"></script>
-<script src="/static/team.js?v=20261210d"></script>
-<script src="/static/local2.js?v=20261210d"></script>
+<script src="/static/app.js?v=20261212a"></script>
+<script src="/static/ai.js?v=20261212a"></script>
+<script src="/static/more.js?v=20261212a"></script>
+<script src="/static/team.js?v=20261212a"></script>
+<script src="/static/local2.js?v=20261212a"></script>
+<script src="/static/explorer.js?v=20261212a"></script>
 </body>
 </html>

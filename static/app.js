@@ -94,7 +94,7 @@ function posSpark(history, w = 80, h = 22) {
   return `<svg class="spark" width="${w}" height="${h}"><polyline fill="none" stroke="#ff642d" stroke-width="1.5" points="${pts}"/></svg>`;
 }
 const urlCell = (u) => (u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}">${esc(u.replace(/^https?:\/\//, ""))}</a>` : "—");
-const domainLink = (d) => `<a href="#/overview?d=${encodeURIComponent(d)}">${esc(d)}</a>`;
+const domainLink = (d) => `<a href="#/explorer?d=${encodeURIComponent(d)}">${esc(d)}</a>`;
 const kwLink = (k) => `<a href="#/keywords?q=${encodeURIComponent(k)}">${esc(k)}</a>`;
 const loading = (msg = "Loading…") => `<div class="loading">${esc(msg)}</div>`;
 const errorBox = (e) => ((e && e.message === "__stale__") ? "" : `<div class="error-box">${esc(e.message || e)}</div>`);
@@ -491,7 +491,7 @@ views.home = async () => {
           : `<div class="empty">No audits yet. <a href="#/audit">Audit your site →</a></div>`}</div>
     </div>
     <div class="card section"><h2>All tools</h2><div class="tool-grid">
-      ${[["gsc", "Search Console", "Your real clicks, positions & almost-page-1 keywords"], ["ga", "Analytics", "Your organic visitors & landing pages"], ["overview", "Domain Overview", "Traffic, keywords & competitors"], ["compare", "Compare Domains", "Up to 5 sites side by side"], ["pages", "Top Pages", "Pages that bring the most traffic"],
+      ${[["explorer", "Site Explorer", "Any site on one page: authority, keywords, pages, links, competitors"], ["gsc", "Search Console", "Your real clicks, positions & almost-page-1 keywords"], ["ga", "Analytics", "Your organic visitors & landing pages"], ["overview", "Domain Overview", "Traffic, keywords & competitors"], ["compare", "Compare Domains", "Up to 5 sites side by side"], ["pages", "Top Pages", "Pages that bring the most traffic"],
          ["gap", "Content Gap", "Topics competitors cover and you don't"], ["ads", "Advertising Research", "Where competitors advertise + their live ads"], ["keywords", "Keyword Magic", "Ideas, questions & difficulty"],
          ["lists", "Keyword Manager", `${h.lists.length} saved list${h.lists.length === 1 ? "" : "s"}, auto-clustered`], ["serp", "SERP Checker", "Live search results"], ["backlinks", "Backlinks", "Your backlinks + mentions of any site"],
          ["linkgap", "Backlink Gap", "Sites mentioning competitors, not you"], ["projects", "Projects", "Rankings vs competitors, dashboard, reports"], ["content", "Content Editor", "Write content that outranks page 1"], ["index", "Index Checker", "Which pages Google has indexed"], ["speed", "Page Speed", "Core Web Vitals & fixes"], ["monitor", "Change Monitor", "Get alerted when pages change"], ["audit", "Site Audit", "30+ technical SEO checks"], ["onpage", "On-Page Checker", "Score a page for a keyword"], ["local", "Local SEO", "Maps grid, reviews, profile & listings"], ["localkw", "Local Keyword Finder", "Biggest searches in your towns"], ["jobphotos", "Job Photos", "Crew photos to the nearest office's Google profile"]]
@@ -501,7 +501,7 @@ views.home = async () => {
     e.preventDefault();
     const q = $("#hq").value.trim();
     if (!q) return;
-    location.hash = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(q) && !q.includes(" ") ? `#/overview?d=${encodeURIComponent(q)}` : `#/keywords?q=${encodeURIComponent(q)}`;
+    location.hash = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(q) && !q.includes(" ") ? `#/explorer?d=${encodeURIComponent(cleanDomain(q))}` : `#/kwoverview?q=${encodeURIComponent(q)}`;
   };
 };
 
@@ -1772,7 +1772,8 @@ function areaPicker(kindSel, input, list) {
   input.addEventListener("input", fill); kindSel.addEventListener("change", () => { input.value = ""; list.innerHTML = ""; fill(); });
 }
 
-views.projects = async () => {
+views.projects = async (p = {}) => {
+  setTimeout(() => { if (p.new && $("#pdomain") && !$("#pdomain").value) { $("#pdomain").value = p.new; $("#pdomain").scrollIntoView({ block: "center" }); } }, 0);
   view.innerHTML = `<h1>Projects</h1><p class="sub">One project per website: rankings vs competitors, Google data, site health, speed, alerts and a weekly report.</p>
     <div class="grid g2" style="grid-template-columns:1.4fr 1fr"><div class="card"><h2>Your projects</h2><div id="plist">${loading()}</div></div>
     <div class="card"><h2>New project</h2><form id="pf" class="form-grid" style="max-width:none">
@@ -2434,15 +2435,4 @@ async function start() {
 start();
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 
-// Semrush-style search bar: a domain or URL opens Domain Overview, anything else opens Keyword Overview.
-document.addEventListener("DOMContentLoaded", () => {
-  const f = document.getElementById("gSearch");
-  if (!f) return;
-  f.onsubmit = (e) => {
-    e.preventDefault();
-    const v = document.getElementById("gQ").value.trim();
-    if (!v) return;
-    const isDomain = /^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(v) && !/\s/.test(v);
-    location.hash = isDomain ? `#/overview?d=${encodeURIComponent(v.replace(/^https?:\/\//, "").split("/")[0])}` : `#/kwoverview?q=${encodeURIComponent(v)}`;
-  };
-});
+// The top search bar (domain / URL / keyword) lives in explorer.js.
