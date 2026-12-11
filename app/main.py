@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
+from . import htmlclean
 from . import ai, aibooster, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
@@ -442,6 +443,7 @@ def home(user=User):
 
 @app.post("/api/cache/clear")
 def clear_cache(user=User):
+    _admin(user)
     db.execute("DELETE FROM api_cache")
     return {"ok": True}
 
@@ -1388,7 +1390,7 @@ def list_docs(user=User):
 def create_doc(body: DocIn, user=User):
     now = time.time()
     return {"id": db.execute("INSERT INTO content_docs(user_id, keyword, title, html, brief, location, created, updated, score) VALUES (?,?,?,?,?,?,?,?,?)",
-                             (user["id"], (body.keyword or "").strip(), body.title or "", body.html or "",
+                             (user["id"], (body.keyword or "").strip(), body.title or "", htmlclean.clean(body.html),
                               json.dumps(body.brief) if body.brief else None, body.location, now, now, body.score))}
 
 
@@ -1396,6 +1398,7 @@ def create_doc(body: DocIn, user=User):
 def get_doc(did: int, user=User):
     d = _own("content_docs", did, user)
     d["brief"] = json.loads(d["brief"]) if d["brief"] else None
+    d["html"] = htmlclean.clean(d.get("html"))  # also cleans docs saved before the cleaner existed
     return d
 
 
@@ -1405,6 +1408,8 @@ def save_doc(did: int, body: DocIn, user=User):
     for k in ("title", "html", "score", "keyword"):
         v = getattr(body, k)
         if v is not None:
+            if k == "html":
+                v = htmlclean.clean(v)
             db.execute(f"UPDATE content_docs SET {k}=? WHERE id=?", (v, did))
     if body.brief is not None:
         db.execute("UPDATE content_docs SET brief=? WHERE id=?", (json.dumps(body.brief), did))
@@ -1749,7 +1754,14 @@ def public_job_photo(pid: int, sig: str):
 async def public_lead(request: Request):
     """The website's quote form posts here too (no login). Saves the lead; the auto-reply goes out 2 minutes later."""
     from urllib.parse import parse_qs
-    raw = (await request.body())[:20000].decode("utf-8", "ignore")
+    if int(request.headers.get("content-length") or 0) > 64_000:
+        raise HTTPException(413, "Too large")
+    buf = b""
+    async for chunk in request.stream():  # stop reading early instead of loading a huge body
+        buf += chunk
+        if len(buf) > 64_000:
+            raise HTTPException(413, "Too large")
+    raw = buf[:20000].decode("utf-8", "ignore")
     ct = request.headers.get("content-type", "")
     if "json" in ct:
         try:
@@ -1758,7 +1770,7 @@ async def public_lead(request: Request):
             data = {}
     else:
         data = {k: v[0] for k, v in parse_qs(raw).items()}
-    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
+    ip = _ip(request)  # last proxy-added address; the first X-Forwarded-For entry is set by the visitor and can be faked
     leads.add(data if isinstance(data, dict) else {}, ip)
     return {"ok": True}
 
@@ -1952,6 +1964,7 @@ class JobDescSettingsIn(BaseModel):
 
 @app.post("/api/jobphotos/desc-settings")
 def jobphotos_desc_settings(body: JobDescSettingsIn, user=User):
+    _admin(user)
     if body.mode in ("ai", "template"):
         google.set_setting("jobdesc_mode", body.mode)
     if body.template is not None:
@@ -2938,6 +2951,7 @@ class ModeIn(BaseModel):
 
 @app.post("/api/projects/{pid}/autopilot")
 def autopilot_mode(pid: int, body: ModeIn, user=User):
+    _admin(user)  # the mode decides what gets published to the live site
     _own("projects", pid, user)
     if body.mode not in ("off", "approve", "smart", "auto"):
         raise HTTPException(400, "Unknown mode")
@@ -2987,6 +3001,7 @@ class ChangeEditIn(BaseModel):
 
 @app.post("/api/changes/{cid}")
 def change_edit(cid: int, body: ChangeEditIn, user=User):
+    _admin(user)
     ch = _own_change(cid, user)
     if ch["status"] not in ("pending", "failed"):
         raise HTTPException(400, "Only waiting changes can be edited.")
@@ -2996,6 +3011,7 @@ def change_edit(cid: int, body: ChangeEditIn, user=User):
 
 @app.post("/api/changes/{cid}/apply")
 async def change_apply(cid: int, user=User):
+    _admin(user)
     _own_change(cid, user)
     r = await _run(autopilot.apply, cid, user)
     if r["status"] == "failed":
@@ -3012,6 +3028,7 @@ def change_reject(cid: int, user=User):
 
 @app.post("/api/changes/{cid}/revert")
 async def change_revert(cid: int, user=User):
+    _admin(user)
     _own_change(cid, user)
     r = await _run(autopilot.revert, cid, user)
     if r["status"] != "reverted":
@@ -3021,6 +3038,7 @@ async def change_revert(cid: int, user=User):
 
 @app.post("/api/projects/{pid}/changes/apply-all")
 async def changes_apply_all(pid: int, user=User):
+    _admin(user)
     _own("projects", pid, user)
     ids = [r["id"] for r in db.query("SELECT id FROM site_changes WHERE project_id=? AND status='pending' AND kind!='content'", (pid,))]
     ok = 0
@@ -3444,6 +3462,8 @@ def link_update(lid: int, body: ProspectIn, user=User):
     _own_prospect(lid, user)
     if body.status and body.status not in ("new", "drafted", "contacted", "replied", "won", "lost", "skip"):
         raise HTTPException(400, "Unknown status")
+    if body.email and not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", body.email.strip()):
+        raise HTTPException(400, "Enter one email address.")
     for f in ("status", "email", "subject", "body", "notes", "link_url"):
         v = getattr(body, f)
         if v is not None:
@@ -3453,6 +3473,7 @@ def link_update(lid: int, body: ProspectIn, user=User):
 
 @app.post("/api/links/{lid}/send")
 async def link_send(lid: int, user=User):
+    _admin(user)  # sends from the owner's Gmail
     _own_prospect(lid, user)
     try:
         await _run(links.send, lid, user)

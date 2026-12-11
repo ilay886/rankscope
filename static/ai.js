@@ -336,12 +336,39 @@ function outlineHtml(text) {
     return lvl === "h1" ? "" : `<${lvl}>${esc(m[3].replace(/\*\*/g, ""))}</${lvl}><p><br></p>`;
   }).join("");
 }
+// Allow-list cleaner: parses in an inert document (nothing runs), keeps simple formatting and safe links only.
+const SAFE_TAGS = new Set("h1 h2 h3 h4 h5 h6 p br hr b strong i em u s sub sup ul ol li blockquote pre code a table thead tbody tr th td span div img figure figcaption".split(" "));
+const DROP_TAGS = new Set("script style iframe object embed template noscript textarea select svg math link meta base form".split(" "));
+const SAFE_ATTRS = { a: ["href", "title"], img: ["src", "alt", "title", "width", "height"], th: ["colspan", "rowspan"], td: ["colspan", "rowspan"], ol: ["start"] };
+function safeUrl(v, img) {
+  const s = String(v || "").replace(/[\u0000- \u007f]/g, "").toLowerCase();
+  if (/^https?:\/\//.test(s) || (!img && s.startsWith("mailto:")) || (/^[/#]/.test(s) && !s.startsWith("//"))) return String(v).trim();
+  return null;
+}
 function sanitizeHtml(html) {
-  const d = document.createElement("div");
-  d.innerHTML = html;
-  d.querySelectorAll("script,style,iframe,object,embed,link,meta").forEach((x) => x.remove());
-  d.querySelectorAll("*").forEach((x) => [...x.attributes].forEach((a) => { if (/^on/i.test(a.name) || (a.name === "href" && /^javascript:/i.test(a.value))) x.removeAttribute(a.name); }));
-  return d.innerHTML;
+  const src = new DOMParser().parseFromString(`<body>${html || ""}</body>`, "text/html").body;
+  const out = document.createElement("div");
+  const walk = (from, to) => {
+    for (const n of [...from.childNodes]) {
+      if (n.nodeType === 3) { to.appendChild(document.createTextNode(n.textContent)); continue; }
+      if (n.nodeType !== 1) continue;
+      const tag = n.tagName.toLowerCase();
+      if (DROP_TAGS.has(tag)) continue;
+      if (!SAFE_TAGS.has(tag)) { walk(n, to); continue; } // unwrap unknown tags, keep their text
+      const el = document.createElement(tag);
+      for (const a of SAFE_ATTRS[tag] || []) {
+        if (!n.hasAttribute(a)) continue;
+        let v = n.getAttribute(a);
+        if (a === "href" || a === "src") { v = safeUrl(v, tag === "img"); if (v == null) continue; }
+        el.setAttribute(a, v);
+      }
+      if (tag === "a") el.setAttribute("rel", "noopener nofollow");
+      walk(n, el);
+      to.appendChild(el);
+    }
+  };
+  walk(src, out);
+  return out.innerHTML;
 }
 
 // ---------- On-Page checker: AI title & meta writer ----------

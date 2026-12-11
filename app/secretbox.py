@@ -23,7 +23,8 @@ CANARY_TEXT = "rankscope"
 
 # app_settings keys holding secrets
 SETTING_KEYS = {"gemini_key", "dfs_password", "google_client_secret", "google_api_key", "ads_developer_token",
-                "places_api_key", "opr_api_key", "bing_api_key", "smtp_password", "ollama_key"}
+                "places_api_key", "opr_api_key", "bing_api_key", "smtp_password", "ollama_key",
+                "claude_key", "photo_link_secret"}
 # fields inside site_connections.data (CMS logins) holding secrets
 CONN_FIELDS = {"password", "client_secret", "token", "access", "api_key"}
 

@@ -19,7 +19,11 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS leads (
     name TEXT, email TEXT, phone TEXT, zip TEXT, service TEXT, message TEXT, page TEXT, ip TEXT,
     reply_due REAL, replied REAL, status TEXT NOT NULL DEFAULT 'new', error TEXT
 )"""
-_EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[a-zA-Z]{2,24}$")
+_EMAIL = re.compile(r"^[^@\s,;<>]{1,64}@[^@\s,;<>]{1,190}\.[a-zA-Z]{2,24}$")
+_PHONE_JUNK = re.compile(r"[^0-9+()\-. ]")
+_NAME_JUNK = re.compile(r"[^\w'\- ]", re.UNICODE)
+MAX_PER_HOUR = 60  # all leads from the form, any address
+MAX_REPLIES_PER_HOUR = 20
 
 DEFAULT_SUBJECT = "We got your request, {first}!"
 DEFAULT_BODY = """Hi {first},
@@ -67,22 +71,28 @@ def add(data: dict, ip: str) -> dict:
     now = time.time()
     if db.query_one("SELECT COUNT(*) n FROM leads WHERE ip=? AND created>?", (ip, now - 3600))["n"] >= 5:
         return {"ok": True}
+    # Whole-site flood cap: a spoofed or rotating address can't fill the table or burn the email quota.
+    if db.query_one("SELECT COUNT(*) n FROM leads WHERE created>?", (now - 3600,))["n"] >= MAX_PER_HOUR:
+        return {"ok": True}
     reply = bool(email and _EMAIL.match(email))
     if reply and db.query_one("SELECT COUNT(*) n FROM leads WHERE email=? AND created>? AND reply_due IS NOT NULL", (email, now - 86400))["n"]:
         reply = False
     if reply and db.query_one("SELECT COUNT(*) n FROM leads WHERE reply_due IS NOT NULL AND created>?", (now - 86400,))["n"] >= 200:
         reply = False
+    if reply and db.query_one("SELECT COUNT(*) n FROM leads WHERE reply_due IS NOT NULL AND created>?", (now - 3600,))["n"] >= MAX_REPLIES_PER_HOUR:
+        reply = False
+    phone = " ".join(_PHONE_JUNK.sub("", g("phone", 40)).split()).strip(" .-")[:25]  # digits and + ( ) - . only: no free text in the auto-reply
     db.execute("INSERT INTO leads (created, name, email, phone, zip, service, message, page, ip, reply_due, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-               (now, g("name", 120), email, g("phone", 40), g("zip", 10), g("service", 80), g("message", 2000), g("page", 300), ip,
+               (now, g("name", 120), email, phone, g("zip", 10), g("service", 80), g("message", 2000), g("page", 300), ip,
                 now + DELAY if reply else None, "queued" if reply else "no-reply"))
     return {"ok": True}
 
 
 def _fill(tpl: str, lead: dict) -> str:
-    first = (lead.get("name") or "").split(" ")[0].strip().title() or "there"
-    svc = (lead.get("service") or "").strip().lower()
+    first = _NAME_JUNK.sub("", (lead.get("name") or "").split(" ")[0]).strip()[:30].title() or "there"
+    svc = _NAME_JUNK.sub("", (lead.get("service") or "")).strip().lower()[:60]
     svc = svc if svc and "select" not in svc and "other" not in svc else "project"
-    phone = lead.get("phone") or "the number you gave us"
+    phone = _PHONE_JUNK.sub("", lead.get("phone") or "").strip() or "the number you gave us"
     return tpl.replace("{first}", first).replace("{service}", svc).replace("{phone}", phone)
 
 

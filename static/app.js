@@ -2000,7 +2000,7 @@ async function projectReports(pr, el) {
   el.innerHTML = `<div class="card"><div class="card-head"><h2>Reports</h2><button class="btn small" id="gen">Create report now</button></div>
     <p class="muted" style="margin-top:0">${pr.report_weekly ? "A report is created every week" + (STATUS.email ? " and emailed to you." : ". Set up email in Settings to receive it by email.") : "Weekly reports are off (Settings tab)."}</p>
     ${r.items.length ? `<div class="grid" style="grid-template-columns:220px 1fr"><div>${r.items.map((x, i) => `<div class="scan-item ${i === 0 ? "active" : ""}" data-r="${i}"><b>${new Date(x.created * 1000).toLocaleDateString()}</b><div class="muted" style="font-size:12px">${ago(x.created)}</div></div>`).join("")}</div>
-      <iframe id="rf" style="width:100%;height:600px;border:1px solid var(--line);border-radius:8px;background:#fff"></iframe></div>` : '<div class="empty">No reports yet.</div>'}</div>`;
+      <iframe id="rf" sandbox="" style="width:100%;height:600px;border:1px solid var(--line);border-radius:8px;background:#fff"></iframe></div>` : '<div class="empty">No reports yet.</div>'}</div>`;
   const show = (i) => { $("#rf").srcdoc = r.items[i].html; el.querySelectorAll("[data-r]").forEach((x) => x.classList.toggle("active", Number(x.dataset.r) === i)); };
   if (r.items.length) { show(0); el.querySelectorAll("[data-r]").forEach((x) => (x.onclick = () => show(Number(x.dataset.r)))); }
   $("#gen").onclick = async () => { $("#gen").disabled = true; const x = await api(`/api/projects/${pr.id}/report`, { method: "POST" }); toast(x.emailed ? "Report created and emailed." : "Report created."); projectReports(pr, el); };
@@ -2210,7 +2210,7 @@ async function contentEditor(id) {
         <div class="filters" id="tb">${[["h1", "H1"], ["h2", "H2"], ["h3", "H3"], ["p", "¶"]].map(([t, l]) => `<button type="button" class="btn secondary small" data-b="${t}">${l}</button>`).join("")}
           <button type="button" class="btn secondary small" data-c="bold"><b>B</b></button><button type="button" class="btn secondary small" data-c="insertUnorderedList">• List</button>
           <span class="ai-tools" id="aitb"></span><span class="spacer" style="flex:1"></span><span class="muted" id="saved" style="font-size:12px"></span><button type="button" class="btn secondary small" id="cpy">Copy HTML</button></div>
-        <div id="ed" contenteditable="true" class="editor">${d.html}</div></div>
+        <div id="ed" contenteditable="true" class="editor">${sanitizeHtml(d.html)}</div></div>
       <div style="position:sticky;top:70px"><div class="card"><div style="display:flex;align-items:center;gap:14px"><div id="sg"></div><div><b>“${esc(b.keyword)}”</b><div class="muted" style="font-size:12px" id="sw"></div></div></div>
         <div id="sch" style="margin-top:10px"></div></div>
         <div class="card section" style="padding:12px"><div class="tabs" style="margin-bottom:8px">${[["terms", "Terms"], ["heads", "Headings"], ["qs", "Questions"], ["comp", "Top pages"]].map(([k, l], i) => `<button class="tab ${i ? "" : "active"}" data-t="${k}">${l}</button>`).join("")}</div>

@@ -1,4 +1,5 @@
 """Project summary used by the dashboard and the weekly report email."""
+import html as _h
 import json
 import time
 
@@ -102,12 +103,12 @@ def weekly_report(pid: int, user: dict) -> dict:
     d = dashboard(pid, user)
     p = d["project"]
     st = d["rankings"]["stats"]
-    rows = "".join(f"<tr><td>{k['keyword']}</td><td style='text-align:right'>{k['position'] or '—'}</td>"
+    rows = "".join(f"<tr><td>{_h.escape(str(k['keyword']))}</td><td style='text-align:right'>{k['position'] or '—'}</td>"
                    f"<td style='text-align:right;color:{'#1a9e5c' if (k['week_change'] or 0) > 0 else '#d93f3f'}'>{('▲' if k['week_change'] > 0 else '▼') + str(abs(k['week_change']))}</td></tr>"
                    for k in d["rankings"]["movers"])
     g = d["gsc"] if d["gsc"] and "totals" in d["gsc"] else None
     html = notify.wrap(
-        f"<h2 style='margin:0'>Weekly report · {p['name']}</h2><p style='color:#5b6272'>{p['domain']} · {time.strftime('%B %d, %Y')}</p>"
+        f"<h2 style='margin:0'>Weekly report · {_h.escape(str(p['name']))}</h2><p style='color:#5b6272'>{_h.escape(str(p['domain']))} · {time.strftime('%B %d, %Y')}</p>"
         f"<table style='width:100%;border-collapse:collapse'><tr>"
         f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['visibility']}%</b><br><small>Visibility</small></td>"
         f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['top10']}</b><br><small>Keywords in top 10</small></td>"
@@ -116,7 +117,7 @@ def weekly_report(pid: int, user: dict) -> dict:
         + (f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{d['audit']['health']}</b><br><small>Site health</small></td>" if d["audit"] else "")
         + "</tr></table>"
         + (f"<h3>Biggest moves this week</h3><table style='width:100%'>{rows}</table>" if rows else "<p>No ranking changes this week.</p>")
-        + (f"<h3>Alerts</h3><ul>{''.join('<li>' + a['title'] + '</li>' for a in d['alerts'][:6])}</ul>" if d["alerts"] else ""))
+        + (f"<h3>Alerts</h3><ul>{''.join('<li>' + _h.escape(str(a['title'])) + '</li>' for a in d['alerts'][:6])}</ul>" if d["alerts"] else ""))
     db.execute("INSERT INTO reports(project_id, created, data) VALUES (?,?,?)", (pid, time.time(), json.dumps({"html": html})))
     db.execute("UPDATE projects SET last_report=? WHERE id=?", (time.time(), pid))
     if notify.email_enabled() and user.get("email_alerts", 1):
