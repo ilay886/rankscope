@@ -133,3 +133,9 @@ td.kw { min-width: 190px; }
   .area-pop { top: 110px; }
 }
 .area-chip { display: block; width: fit-content; max-width: 100%; border-radius: 12px; line-height: 1.5; }
+
+/* mobile menu: a backdrop you can tap to close it (the sidebar covers the menu button) */
+@media (max-width: 900px) {
+  .sidebar { z-index: 71; }
+  body.nav-open::after { content: ""; position: fixed; inset: 0; background: #0f172a66; z-index: 70; }
+}

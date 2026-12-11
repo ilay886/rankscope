@@ -94,7 +94,14 @@ function posSpark(history, w = 80, h = 22) {
   const pts = v.map((x, i) => `${(i / (v.length - 1)) * w},${2 + ((x - min) / (max - min || 1)) * (h - 4)}`).join(" ");
   return `<svg class="spark" width="${w}" height="${h}"><polyline fill="none" stroke="#ff642d" stroke-width="1.5" points="${pts}"/></svg>`;
 }
-const urlCell = (u) => (u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}">${esc(u.replace(/^https?:\/\//, ""))}</a>` : "—");
+// Links from scraped pages and APIs: only http(s), relative paths and mailto/tel may become real links.
+const safeHref = (u) => { const s = String(u || "").trim(); return /^(https?:|mailto:|tel:|\/|#|\?)/i.test(s) || !/^[a-z][a-z0-9+.-]*:/i.test(s.replace(/[\s\u0000-\u001f]/g, "")) ? s : "#"; };
+// ...and a page-wide net for every other spot that builds <a href="${esc(x.url)}">: a javascript:/data:/vbscript: link never runs.
+["click", "auxclick"].forEach((ev) => document.addEventListener(ev, (e) => {
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (a && !a.hasAttribute("download") && /^\s*(javascript|data|vbscript):/i.test(a.getAttribute("href").replace(/[\u0000-\u001f\s]/g, ""))) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true));
+const urlCell = (u) => (u ? `<a href="${esc(safeHref(u))}" target="_blank" rel="noopener" title="${esc(u)}">${esc(String(u).replace(/^https?:\/\//, ""))}</a>` : "—");
 const domainLink = (d) => `<a href="#/explorer?d=${encodeURIComponent(d)}">${esc(d)}</a>`;
 const kwLink = (k) => `<a href="#/keywords?q=${encodeURIComponent(k)}">${esc(k)}</a>`;
 const loading = (msg = "Loading…") => `<div class="loading">${esc(msg)}</div>`;
@@ -1174,7 +1181,7 @@ views.kwoverview = async (p) => {
     <div class="card"><h2>Top 10 on Google${r.area ? ` <span class="muted" style="font-size:12px;font-weight:500">from ${esc(r.area)}</span>` : ""}</h2>${r.local_pack && r.local_pack.length ? `<p class="muted" style="font-size:12px">Map pack: ${r.local_pack.map((x) => esc(x.title)).join(" · ")}</p>` : ""}
       <ol style="margin:0;padding-left:18px">${r.serp.map((x) => `<li style="margin:4px 0"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title || x.domain)}</a><div class="muted" style="font-size:11px">${esc(x.domain)}</div></li>`).join("")}</ol></div></div>
     <div class="grid g2"><div class="card"><h2>Keyword variations</h2><div id="kwV"></div></div><div class="card"><h2>Questions</h2><div id="kwQ"></div></div></div>`;
-  if (window.Chart && tr.length) new Chart($("#kwTr"), { type: "bar", data: { labels: tr.map((_, i) => i + 1), datasets: [{ data: tr, backgroundColor: "#ff642d" }] }, options: { plugins: { legend: { display: false } }, scales: { x: { display: false } }, maintainAspectRatio: false } });
+  if (window.Chart && tr.length) charts.push(new Chart($("#kwTr"), { type: "bar", data: { labels: tr.map((_, i) => i + 1), datasets: [{ data: tr, backgroundColor: "#ff642d" }] }, options: { plugins: { legend: { display: false } }, scales: { x: { display: false } }, maintainAspectRatio: false } }));
   const cols = [{ key: "keyword", label: "Keyword", render: (x) => `<a href="#/kwoverview?q=${encodeURIComponent(x.keyword)}">${esc(x.keyword)}</a>` }, { key: "volume", label: "Volume", num: true, render: (x) => num(x.volume) },
     ...(r.area ? [{ key: "local_volume", label: "Local", num: true, render: (x) => num(x.local_volume) }] : []), { key: "kd", label: "KD %", num: true, render: (x) => kd(x.kd) }];
   makeTable($("#kwV"), { csv: `${r.keyword}-variations`, rows: r.variations, pageSize: 15, empty: "None found", columns: cols });
@@ -1235,8 +1242,8 @@ views.sensor = async () => {
   const col = (v) => (v >= 8 ? "#d93f3f" : v >= 6 ? "#ff642d" : v >= 3 ? "#f5a623" : "#1a9e5c");
   $("#out").innerHTML = `<div class="kpis">${kpi("Volatility today", `<span style="color:${col(r.today)}">${r.today}/10</span>`, r.label, true)}${kpi("Keywords measured", fmt(r.keywords), "across your projects")}${kpi("Moved 3+ places today", fmt(r.days.at(-1).moved))}</div>
     <div class="card"><h2>Last 30 days</h2><div style="height:220px"><canvas id="snC"></canvas></div><p class="muted" style="font-size:12px">0–3 low · 3–6 normal · 6–8 high · 8–10 very high</p></div>`;
-  if (window.Chart) new Chart($("#snC"), { type: "bar", data: { labels: r.days.map((d) => d.date.slice(5)), datasets: [{ data: r.days.map((d) => d.score), backgroundColor: r.days.map((d) => col(d.score)) }] },
-    options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.raw}/10 · avg move ${r.days[c.dataIndex].avg_change} places · ${r.days[c.dataIndex].keywords} keywords` } } }, scales: { y: { min: 0, max: 10 } }, maintainAspectRatio: false } });
+  if (window.Chart) charts.push(new Chart($("#snC"), { type: "bar", data: { labels: r.days.map((d) => d.date.slice(5)), datasets: [{ data: r.days.map((d) => d.score), backgroundColor: r.days.map((d) => col(d.score)) }] },
+    options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.raw}/10 · avg move ${r.days[c.dataIndex].avg_change} places · ${r.days[c.dataIndex].keywords} keywords` } } }, scales: { y: { min: 0, max: 10 } }, maintainAspectRatio: false } }));
 };
 
 views.sitehealth = async () => {
@@ -2430,7 +2437,10 @@ async function start() {
   if (!wired) {
     wired = true;
     sel.onchange = () => { store.set("loc", Number(sel.value)); route(); };
-    $("#menuBtn").onclick = () => document.body.classList.toggle("nav-open");
+    $("#menuBtn").onclick = (e) => { e.stopPropagation(); document.body.classList.toggle("nav-open"); };
+    // tap outside the open menu (on the backdrop) or press Escape to close it
+    document.addEventListener("click", (e) => { if (document.body.classList.contains("nav-open") && !e.target.closest(".sidebar")) document.body.classList.remove("nav-open"); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.body.classList.remove("nav-open"); });
     $("#printBtn").onclick = () => window.print();
     $("#logoutBtn").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); STATUS = null; showAuth("login"); };
     window.addEventListener("hashchange", () => STATUS && route());

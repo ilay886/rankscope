@@ -112,12 +112,16 @@ def auth_url(user_id: int, redirect_uri: str, purpose: str = "main") -> str:
     })
 
 
-def finish_auth(state: str, code: str) -> str:
+def finish_auth(state: str, code: str, session_user_id: int | None) -> str:
+    """session_user_id: who is logged in on the browser that came back from Google. It must be the account that
+    started the sign-in, so nobody can send a victim a 'Connect Google' link that ties the victim's Google to theirs."""
     with _lock:
         entry = _states.pop(state, None)
     if not entry or entry[1] < time.time():
         raise GoogleError("This sign-in link expired. Click Connect Google again.")
     user_id, _, redirect_uri = entry[:3]
+    if session_user_id != user_id:
+        raise GoogleError("This Google sign-in was started from a different RankScope login. Log in and click Connect Google again.")
     purpose = entry[3] if len(entry) > 3 else "main"
     cid, sec = client_creds()
     r = http.post(TOKEN_URL, data={"code": code, "client_id": cid, "client_secret": sec,

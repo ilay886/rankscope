@@ -4,12 +4,13 @@ import time
 
 import httpx
 
-from . import db, secretbox
+from . import db, netsafe, secretbox
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
 ANTHROPIC = "https://api.anthropic.com/v1"
 CLAUDE_DEFAULT = "claude-sonnet-5-5"
 http = httpx.Client(timeout=180)
+ohttp = netsafe.client(timeout=180)  # Ollama address is a setting: online it may not point at the server's private network
 
 SYSTEM = """You are RankScope's SEO assistant, an expert in technical SEO, content SEO, local SEO and Google Business Profile.
 Be practical and specific: give concrete steps, examples and ready-to-use text the user can paste.
@@ -216,7 +217,11 @@ def _claude(messages: list[dict], system: str, temperature: float) -> str:
 def ollama_models(url: str, key: str | None = None) -> list[str]:
     cloud = "ollama.com" in url
     try:
-        r = http.get(f"{url.rstrip('/')}/api/tags", headers=_ollama_headers(key), timeout=20)
+        netsafe.check_url(url)
+    except netsafe.UnsafeURL as e:
+        raise AIError(str(e)) from e
+    try:
+        r = ohttp.get(f"{url.rstrip('/')}/api/tags", headers=_ollama_headers(key), timeout=20)
     except Exception as e:  # noqa: BLE001
         raise AIError("Couldn't reach Ollama Cloud. Check your internet connection." if cloud
                       else f"Ollama isn't running at {url}. Install it from ollama.com and start it.") from e
@@ -232,7 +237,7 @@ def _ollama(messages: list[dict], system: str, temperature: float) -> str:
     if not c["ollama_model"]:
         raise AIError("Choose an Ollama model in Settings → AI first.")
     try:
-        r = http.post(f"{c['ollama_url'].rstrip('/')}/api/chat", timeout=600, headers=_ollama_headers(),
+        r = ohttp.post(f"{c['ollama_url'].rstrip('/')}/api/chat", timeout=600, headers=_ollama_headers(),
                       json={"model": c["ollama_model"], "stream": False, "options": {"temperature": temperature},
                             "messages": [{"role": "system", "content": system}] + messages})
     except httpx.HTTPError as e:

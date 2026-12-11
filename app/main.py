@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import htmlclean
+from . import htmlclean, netsafe
 from . import ai, aibooster, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
@@ -1306,12 +1306,18 @@ def list_monitors(user=User):
 
 @app.post("/api/monitors")
 async def add_monitors(body: MonitorIn, user=User):
+    if body.project_id:
+        _own("projects", body.project_id, user)  # alerts go to the project's owner: it must be yours
+    if len(body.urls) > 200:
+        raise HTTPException(400, "Up to 200 pages at a time")
     ids = []
     for u in body.urls:
         u = u.strip()
         if not u:
             continue
-        if not u.startswith("http"):
+        if not re.match(r"^https?://", u, re.I):
+            if "://" in u:
+                raise HTTPException(400, f"Only web pages (http/https) can be monitored: {u[:80]}")
             u = "https://" + u
         ids.append(db.execute("INSERT INTO monitors(user_id, project_id, url, label, interval_h, created) VALUES (?,?,?,?,?,?)",
                               (user["id"], body.project_id, u, body.label.strip(), max(1, body.interval_h), time.time())))
@@ -2402,13 +2408,14 @@ def gsc_accounts_remove(acct: int, user=User):
 
 
 @app.get("/oauth/google/callback")
-def google_callback(state: str = "", code: str = "", error: str = ""):
+def google_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+    from urllib.parse import quote as _q
     if error:
-        return RedirectResponse(f"/#/settings?google=error&msg={error}")
+        return RedirectResponse(f"/#/settings?google=error&msg={_q(error[:200])}")
+    me = auth.as_workspace(auth.session_user(request.cookies.get(auth.COOKIE)))
     try:
-        purpose_of_last = google.finish_auth(state, code)
+        purpose_of_last = google.finish_auth(state, code, me["id"] if me else None)
     except google.GoogleError as e:
-        from urllib.parse import quote as _q
         return RedirectResponse(f"/#/settings?google=error&msg={_q(str(e))}")
     return RedirectResponse({"gsc": "/#/gsc?added=1", "gbp": "/#/local?gadded=1"}.get(purpose_of_last, "/#/connected?google=ok"))
 
@@ -2584,7 +2591,12 @@ async def ai_save(body: AISettingsIn, user=User):
             await _run(ai.ollama_models, body.ollama_url.strip(), k)  # validates the key
         ai._set("ollama_key", k)
     if body.ollama_url is not None:
-        ai._set("ollama_url", body.ollama_url.strip() or "http://localhost:11434")
+        u = body.ollama_url.strip() or "http://localhost:11434"
+        try:
+            await _run(netsafe.check_url, u)
+        except netsafe.UnsafeURL as e:
+            raise HTTPException(400, f"{e} Online, use Ollama Cloud (https://ollama.com) or a public address.") from e
+        ai._set("ollama_url", u)
     if body.ollama_model is not None:
         ai._set("ollama_model", body.ollama_model.strip())
     return ai_settings(user)
@@ -2802,8 +2814,12 @@ def _site_pages(spec: str, user: dict) -> str:
     if not s or "\n" in s or " " in s.strip() or "," in s:
         return s
     host = re.sub(r"^https?://|/.*$", "", s).removeprefix("www.").lower()
-    a = db.query_one("SELECT id FROM audits WHERE status='done' AND (start_url LIKE ? OR start_url LIKE ?) ORDER BY id DESC LIMIT 1",
-                     (f"%://{host}%", f"%://www.{host}%"))
+    if not re.fullmatch(r"[a-z0-9.-]+", host):
+        return s
+    # only this account's own audits: another account's crawl of the same site is theirs
+    a = db.query_one("SELECT id FROM audits WHERE status='done' AND user_id=? AND (start_url LIKE ? OR start_url LIKE ? "
+                     "OR start_url LIKE ? OR start_url LIKE ?) ORDER BY id DESC LIMIT 1",
+                     (user["id"], f"%://{host}", f"%://{host}/%", f"%://www.{host}", f"%://www.{host}/%"))
     if not a:
         return s
     rows = db.query("SELECT url, data FROM audit_pages WHERE audit_id=? AND status_code=200 LIMIT 800", (a["id"],))

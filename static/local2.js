@@ -182,7 +182,7 @@ async function requestsTab(b, el, p) {
         <p class="muted" style="font-size:11px">Print it on invoices, yard signs and truck magnets.</p></div>
       <div class="card"><div class="card-head"><h2>Reviews widget for your website</h2><button class="btn secondary small" id="wCopy">Copy code</button></div>
         <p class="muted" style="margin-top:0;font-size:13px">Shows your Google rating, 3 recent 4–5★ reviews and a “Write a review” button. Paste the code into your site (WordPress: a “Custom HTML” block). No scripts, nothing slows your site down. Copy it again now and then to refresh the reviews.</p>
-        <iframe id="wPrev" title="Widget preview" style="width:100%;height:330px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe></div></div>`;
+        <iframe id="wPrev" title="Widget preview" sandbox="allow-popups allow-popups-to-escape-sandbox" style="width:100%;height:330px;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe></div></div>`;
   makeTable($("#custT"), { csv: `${b.title}-customers`, pageSize: 25, rows: r.items, empty: "No customers yet — add your recent jobs above.", columns: [
     { key: "name", label: "Customer", render: (c) => `<b>${esc(c.name || "—")}</b><div class="muted" style="font-size:12px">${esc([c.email, c.phone].filter(Boolean).join(" · "))}</div>` },
     { key: "status", label: "Status", render: (c) => `<span class="chip ${REQ_ST[c.status][1]}">${REQ_ST[c.status][0]}</span>${c.sent_at ? `<div class="muted" style="font-size:11px">asked ${ago(c.sent_at)}${c.channel ? " by " + esc(c.channel) : ""}</div>` : ""}` },
