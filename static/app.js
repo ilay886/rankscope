@@ -1927,14 +1927,19 @@ function projectRankings(pr, el) {
   const s = pr.stats;
   el.innerHTML = `<div class="card" style="font-size:13px;padding:12px 18px;margin-bottom:16px">${pr.source === "google" ? `${GLOGO} <b>Real daily Google positions (top 100)</b> for you and your competitors, plus whether Google shows an AI Overview and cites you — via DataForSEO.` : pr.source === "gsc" ? `${GLOGO} <b>Your positions are exact Google positions from Search Console</b> (Google's data runs ~2 days behind). Competitor positions come from a live web search.`
       : `Positions from a live web search (DuckDuckGo / Bing results, top 30). Add <b>${esc(pr.domain)}</b> to Google Search Console and <a href="#/settings">connect Google</a> for exact Google positions.`}</div>
-    <div class="kpis">${kpi("Visibility", s.visibility + "%", "share of possible clicks", true)}${kpi("Avg. position", s.avg_position ?? "—")}${kpi("Top 3", s.top3, `of ${s.tracked}`)}${kpi("Top 10", s.top10)}${kpi("Ranking", s.top100)}
-      ${Object.entries(pr.competitor_stats).map(([c, v]) => kpi(c, v.visibility + "%", `visibility · ${v.top10} in top 10`)).join("")}</div>
-    <div class="card"><h2>Average position over time</h2><div class="chart-box" style="height:200px"><canvas id="avgChart"></canvas></div></div>
-    <div class="card section"><div class="card-head"><h2>Keywords</h2>
-      <form id="akf" style="display:flex;gap:8px"><input type="text" id="ak" placeholder="Add keywords (comma separated)" style="width:280px"><button class="btn secondary">Add</button></form></div><div id="t"></div></div>`;
+    <div class="kpis">${kpi("Visibility", s.visibility + "%", "share of possible clicks", true)}${kpi("Share of voice", (pr.share_of_voice?.sites?.[pr.domain] ?? 0) + "%", pr.share_of_voice?.weighted ? "of all clicks, weighted by searches" : "of all clicks")}${kpi("Avg. position", s.avg_position ?? "—")}${kpi("Top 3", s.top3, `of ${s.tracked}`)}${kpi("Top 10", s.top10)}${kpi("Ranking", s.top100)}${pr.keywords.some((k) => k.features) ? kpi("SERP features", s.features_held, "you appear in") : ""}</div>
+    <div class="grid g2"><div class="card"><h2>Average position over time</h2><div class="chart-box" style="height:200px"><canvas id="avgChart"></canvas></div></div>
+      <div class="card"><h2>Share of voice</h2><p class="muted" style="margin:0 0 8px;font-size:12px">Of all the clicks these keywords get, roughly how many go to each site${pr.share_of_voice?.weighted ? ", weighted by monthly searches" : ""}.</p><div id="sovBars"></div></div></div>
+    <div class="card section"><div class="card-head"><div class="tabs" style="margin:0;border:0" id="rkTabs">${[["kw", "Keywords"], ["feat", "SERP features"], ["pages", "Landing pages"], ["cann", "Cannibalization"]].map(([k, l], i) => `<button class="tab ${i ? "" : "active"}" data-rv="${k}">${l}</button>`).join("")}</div>
+      <form id="akf" style="display:flex;gap:8px"><input type="text" id="ak" placeholder="Add keywords (comma separated)" style="width:280px"><button class="btn secondary">Add</button></form></div><div id="rkBody"></div></div>`;
   destroyCharts();
   charts.push(new Chart($("#avgChart"), { type: "line", data: { labels: pr.trend.map((t) => t.date), datasets: [{ data: pr.trend.map((t) => t.avg), borderColor: "#ff642d", backgroundColor: "#ff642d22", fill: true, tension: .3, pointRadius: 2 }] },
     options: { maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { reverse: true, grid: { color: "#eef0f3" } }, x: { grid: { display: false } } } } }));
+  const sov = Object.entries(pr.share_of_voice?.sites || {}).sort((a, b) => b[1] - a[1]);
+  const sovMax = Math.max(1, ...sov.map((x) => x[1]));
+  $("#sovBars").innerHTML = sov.length ? sov.map(([d, v]) => `<div style="display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px"><span style="width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${d === pr.domain ? "font-weight:700" : ""}">${esc(d)}</span>
+    <span style="flex:1;background:var(--line,#eef0f3);border-radius:4px;height:10px"><span style="display:block;height:10px;border-radius:4px;width:${(v / sovMax) * 100}%;background:${d === pr.domain ? "#ff642d" : "#8a94a6"}"></span></span><b style="width:48px;text-align:right">${v}%</b></div>`).join("")
+    : '<p class="muted">Add competitors in Settings to compare.</p>';
   $("#akf").onsubmit = async (e) => {
     e.preventDefault();
     const kws = $("#ak").value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -1942,8 +1947,52 @@ function projectRankings(pr, el) {
     const r = await api(`/api/projects/${pr.id}/keywords`, { method: "POST", body: { keywords: kws } });
     toast(`${r.added} keyword(s) added — checking positions…`); pollProject(pr.id); route();
   };
-  makeTable($("#t"), { csv: `${pr.domain}-rankings`, rows: pr.keywords, pageSize: 100, empty: "No keywords yet", columns: [
-    { key: "keyword", label: "Keyword", render: (k) => kwLink(k.keyword), cls: "kw" },
+  const seq = navSeq;
+  const show = (v) => {
+    document.querySelectorAll("#rkTabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.rv === v));
+    const body = $("#rkBody");
+    if (v === "feat") return rankFeatures(pr, body);
+    if (v === "pages") return rankPages(pr, body);
+    if (v === "cann") return rankCannibal(pr, body, seq);
+    return rankKeywords(pr, body);
+  };
+  $("#rkTabs").onclick = (e) => { const b = e.target.closest("[data-rv]"); if (b) show(b.dataset.rv); };
+  show("kw");
+}
+
+const SERP_FEATURES = { ai_overview: ["✨", "AI Overview"], featured_snippet: ["❝", "Featured snippet"], local_pack: ["📍", "Map pack"], people_also_ask: ["❓", "People also ask"],
+  video: ["▶", "Videos"], images: ["🖼", "Images"], top_stories: ["📰", "Top stories"], knowledge_graph: ["ℹ", "Knowledge panel"], shopping: ["🛒", "Shopping"],
+  discussions_and_forums: ["💬", "Discussions & forums"], perspectives: ["👥", "Perspectives"], twitter: ["𝕏", "X posts"], jobs: ["💼", "Jobs"], events: ["📅", "Events"] };
+const featLabel = (f) => (SERP_FEATURES[f] || ["•", f.replace(/_/g, " ")])[1];
+
+function featCell(k) {
+  if (!k.features) return '<span class="muted" title="SERP features are recorded on Google checks (DataForSEO)">—</span>';
+  if (!k.features.length) return '<span class="muted">none</span>';
+  return k.features.map((f) => { const [ic, l] = SERP_FEATURES[f] || ["•", f]; const own = (k.held || []).includes(f);
+    return `<span class="feat ${own ? "own" : ""}" title="${esc(l)}${own ? " — you appear in it" : " — shown, but you're not in it"}">${ic}</span>`; }).join("");
+}
+
+function rankKeywords(pr, el) {
+  const tags = pr.tags || [];
+  el.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <input type="text" id="rkQ" placeholder="Filter keywords…" style="width:200px">
+      <select id="rkTag" style="width:auto"><option value="">All tags</option>${tags.map((t) => `<option>${esc(t)}</option>`).join("")}<option value="__none">No tag</option></select>
+      ${pr.keywords.some((k) => k.features) ? `<select id="rkF" style="width:auto"><option value="">Any SERP feature</option>${Object.keys(SERP_FEATURES).map((f) => `<option value="${f}">${featLabel(f)} shown</option><option value="own:${f}">${featLabel(f)}: you're in it</option>`).join("")}</select>` : ""}
+      <span style="flex:1"></span>
+      <input type="text" id="rkNewTag" list="rkTagL" placeholder="Tag name" style="width:140px"><datalist id="rkTagL">${tags.map((t) => `<option>${esc(t)}</option>`).join("")}</datalist>
+      <button class="btn small secondary" id="rkTagBtn">Tag shown keywords</button></div><div id="t"></div>`;
+  const filtered = () => {
+    const q = $("#rkQ").value.trim().toLowerCase(), t = $("#rkTag").value, f = $("#rkF")?.value || "";
+    return pr.keywords.filter((k) => (!q || k.keyword.toLowerCase().includes(q))
+      && (!t || (t === "__none" ? !k.tags.length : k.tags.includes(t)))
+      && (!f || (f.startsWith("own:") ? (k.held || []).includes(f.slice(4)) : (k.features || []).includes(f))));
+  };
+  const draw = () => {
+    const rows = filtered();
+    $("#rkTagBtn").textContent = `Tag ${rows.length} shown keyword${rows.length === 1 ? "" : "s"}`;
+    makeTable($("#t"), { csv: `${pr.domain}-rankings`, rows, pageSize: 100, empty: pr.keywords.length ? "No keywords match" : "No keywords yet", columns: [
+    { key: "keyword", label: "Keyword", csv: (k) => k.keyword + (k.tags.length ? " [" + k.tags.join("; ") + "]" : ""), render: (k) => kwLink(k.keyword) + (k.tags.length ? `<div style="margin-top:3px">${k.tags.map((t) => `<span class="chip tagchip">${esc(t)} <button class="link-btn" data-untag="${k.id}" data-tag="${esc(t)}" title="Remove tag">✕</button></span>`).join(" ")}</div>` : ""), cls: "kw" },
+    { key: "volume", label: "Volume", num: true, render: (k) => (k.volume != null ? fmt(k.volume) : '<span class="muted">—</span>') },
     { key: "position", label: "You", num: true, render: (k) => (k.history.length ? `<span class="pos">${k.position ?? "—"}</span>` : '<span class="muted">pending</span>') },
     { key: "change", label: "Δ day", num: true, render: (k) => (k.change ? `<span class="${k.change > 0 ? "up" : "down"}">${k.change > 0 ? "▲" : "▼"}${Math.abs(k.change)}</span>` : '<span class="muted">—</span>') },
     { key: "week_change", label: "Δ week", num: true, render: (k) => (k.week_change ? `<span class="${k.week_change > 0 ? "up" : "down"}">${k.week_change > 0 ? "▲" : "▼"}${Math.abs(k.week_change)}</span>` : '<span class="muted">—</span>') },
@@ -1952,15 +2001,86 @@ function projectRankings(pr, el) {
       render: (k) => (k.pack ? `<span class="chip transactional" title="You're in Google's top-3 map results at the top of the page">📍 #${k.pack}</span>` : '<span class="muted">—</span>') }] : []),
     ...(pr.keywords.some((k) => k.aio != null) ? [{ key: "aio", label: "AI Overview", value: (k) => (k.aio_cited ? 2 : k.aio ? 1 : 0), csv: (k) => (k.aio_cited ? "cited" : k.aio ? "shown" : ""),
       render: (k) => (k.aio_cited ? '<span class="chip transactional" title="Google shows an AI Overview and cites your site">✨ cited</span>' : k.aio ? '<span class="chip warning" title="Google shows an AI Overview, but doesn\'t cite you">✨ not cited</span>' : '<span class="muted">—</span>') }] : []),
+    ...(pr.keywords.some((k) => k.features) ? [{ key: "features", label: "SERP features", value: (k) => (k.held || []).length * 100 + (k.features || []).length,
+      csv: (k) => (k.features || []).map((f) => featLabel(f) + ((k.held || []).includes(f) ? " (you)" : "")).join("; "), render: featCell }] : []),
     { key: "hist", label: "History", render: (k) => posSpark(k.history), csv: (k) => k.history.map((h) => h.position ?? "").join(" ") },
     { key: "url", label: "Your page", render: (k) => urlCell(k.url), cls: "url" },
     { key: "del", label: "", render: (k) => `<button class="link-btn" data-del="${k.id}" title="Stop tracking">✕</button>`, csv: () => "" }] });
-  $("#t").addEventListener("click", async (e) => {
+  };
+  ["#rkQ", "#rkTag", "#rkF"].forEach((s) => $(s) && ($(s).oninput = draw));
+  const setTags = async (ids, body) => {
+    try {
+      await api(`/api/projects/${pr.id}/tags`, { method: "POST", body: { keyword_ids: ids, ...body } });
+      const fresh = await api(`/api/projects/${pr.id}`);
+      Object.assign(pr, { keywords: fresh.keywords, tags: fresh.tags });
+      rankKeywords(pr, el);
+    } catch (er) { toast(er.message, true); }
+  };
+  $("#rkTagBtn").onclick = () => {
+    const t = $("#rkNewTag").value.trim(), rows = filtered();
+    if (!t) return toast("Type a tag name first, e.g. “services” or “brand”.", true);
+    if (rows.length) setTags(rows.map((k) => k.id), { add: [t] });
+  };
+  el.onclick = async (e) => {
+    const u = e.target.closest("[data-untag]");
+    if (u) return setTags([Number(u.dataset.untag)], { remove: [u.dataset.tag] });
     const b = e.target.closest("[data-del]");
     if (!b) return;
     await api(`/api/projects/${pr.id}/keywords/${b.dataset.del}`, { method: "DELETE" });
     route();
-  });
+  };
+  draw();
+}
+
+function rankFeatures(pr, el) {
+  const f = pr.serp_features || [];
+  if (!pr.keywords.some((k) => k.features)) {
+    el.innerHTML = `<div class="empty">SERP features are recorded on real Google checks. ${STATUS.dfs ? "They appear after the next ranking check." : 'Connect <a href="#/settings">DataForSEO</a> to get them.'}</div>`;
+    return;
+  }
+  el.innerHTML = `<p class="muted" style="margin-top:0">The extra boxes Google shows for your keywords besides the 10 blue links. Getting into one usually brings more clicks than the same position without it.</p>
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px">${f.map((x) => { const [ic, l] = SERP_FEATURES[x.feature] || ["•", x.feature];
+      return `<div class="card" style="margin:0;padding:14px"><div style="font-size:20px">${ic}</div><b>${esc(l)}</b>
+        <div class="muted" style="font-size:12px;margin:4px 0 8px">Shown for ${x.shown} of ${pr.keywords.length} keywords</div>
+        <div style="font-size:13px">You're in it for <b class="${x.held ? "up" : ""}">${x.held}</b>${x.shown - x.held ? ` · <a href="#" data-gap="${x.feature}">${x.shown - x.held} to win</a>` : ""}</div></div>`; }).join("")}</div>
+    <div id="featGap" style="margin-top:14px"></div>`;
+  el.onclick = (e) => {
+    const a = e.target.closest("[data-gap]");
+    if (!a) return;
+    e.preventDefault();
+    const ft = a.dataset.gap, rows = pr.keywords.filter((k) => (k.features || []).includes(ft) && !(k.held || []).includes(ft));
+    $("#featGap").innerHTML = `<h3 style="margin:0 0 8px">${esc(featLabel(ft))}: shown, but you're not in it</h3><div id="fgT"></div>`;
+    makeTable($("#fgT"), { csv: `${pr.domain}-${ft}-gaps`, rows, columns: [
+      { key: "keyword", label: "Keyword", render: (k) => kwLink(k.keyword), cls: "kw" },
+      { key: "volume", label: "Volume", num: true, render: (k) => (k.volume != null ? fmt(k.volume) : "—") },
+      { key: "position", label: "You", num: true, render: (k) => k.position ?? "—" },
+      { key: "url", label: "Your page", render: (k) => urlCell(k.url), cls: "url" },
+      { key: "serp", label: "", render: (k) => `<a href="#/serp?q=${encodeURIComponent(k.keyword)}">See who has it →</a>`, csv: () => "" }] });
+  };
+}
+
+function rankPages(pr, el) {
+  el.innerHTML = `<p class="muted" style="margin-top:0">Your pages that rank for the tracked keywords. A page ranking for many keywords is a hub worth strengthening; keywords with no page here have nothing ranking yet.</p><div id="lpT"></div>`;
+  makeTable($("#lpT"), { csv: `${pr.domain}-landing-pages`, rows: pr.landing_pages || [], empty: "None of your pages rank for the tracked keywords yet", columns: [
+    { key: "url", label: "Page", render: (p) => urlCell(p.url), cls: "url" },
+    { key: "n", label: "Keywords", num: true, value: (p) => p.keywords.length, render: (p) => `<b>${p.keywords.length}</b>` },
+    { key: "top10", label: "In top 10", num: true },
+    { key: "best", label: "Best position", num: true },
+    { key: "volume", label: "Searches / mo", num: true, render: (p) => (p.volume ? fmt(p.volume) : "—") },
+    { key: "kws", label: "Ranks for", value: (p) => p.keywords.join(", "), render: (p) => `<span style="font-size:12px">${p.keywords.slice(0, 6).map(esc).join(", ")}${p.keywords.length > 6 ? ` +${p.keywords.length - 6}` : ""}</span>` }] });
+}
+
+async function rankCannibal(pr, el, seq) {
+  el.innerHTML = loading("Looking for keywords where your own pages compete…");
+  let r;
+  try { r = await api(`/api/projects/${pr.id}/cannibalization`); } catch (er) { if (seq === navSeq) el.innerHTML = `<div class="empty">${esc(er.message)}</div>`; return; }
+  if (seq !== navSeq || !el.isConnected) return;
+  const note = `<p class="muted" style="margin-top:0">When two of your pages target the same search, Google splits its trust between them and often ranks both lower. Pick one page to own the keyword, merge or redirect the other, and link to the winner.${r.gsc ? "" : ' <a href="#/settings">Connect Search Console</a> to also catch pages that share impressions.'}</p>`;
+  if (!r.items.length) { el.innerHTML = note + '<div class="empty">✅ No cannibalization found in the last 30 days.</div>'; return; }
+  el.innerHTML = note + r.items.map((x) => `<div class="card" style="margin:0 0 10px;padding:12px 16px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">${kwLink(x.keyword)}
+      <span class="chip warning">${x.source === "gsc" ? "Search Console" : x.source === "both" ? "Rankings + Search Console" : `Google swapped pages ${x.swaps}×`}</span></div>
+    ${x.gsc_pages ? `<div class="table-wrap"><table style="margin-top:8px"><tr><th>Page</th><th class="num">Share of impressions</th><th class="num">Clicks</th><th class="num">Avg. position</th></tr>${x.gsc_pages.map((p) => `<tr><td class="url">${urlCell(p.url)}</td><td class="num">${p.share}%</td><td class="num">${p.clicks}</td><td class="num">${p.position}</td></tr>`).join("")}</table></div>`
+      : `<div class="table-wrap"><table style="margin-top:8px"><tr><th>Page Google showed</th><th class="num">Times</th><th class="num">Best position</th></tr>${x.pages.map((p) => `<tr><td class="url">${urlCell(p.url)}</td><td class="num">${p.times}</td><td class="num">${p.best ?? "—"}</td></tr>`).join("")}</table></div>`}</div>`).join("");
 }
 
 async function projectSettings(pr, el) {

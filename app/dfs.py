@@ -186,11 +186,13 @@ def serp(keyword: str, location: int, language: str | None = None, depth: int = 
         task["load_async_ai_overview"] = True
     res = _call("POST", "/serp/google/organic/live/advanced", [task], "Google rankings", ttl_h)
     items = (res[0].get("items") if res else None) or []
-    org, aio, feats, pack = [], None, [], []
+    org, aio, feats, pack, fdoms = [], None, [], [], {}
     for it in items:
         t = it.get("type")
         if t and t not in feats:
             feats.append(t)
+        if t and t != "organic":
+            fdoms.setdefault(t, set()).update(_feature_domains(it))
         if t == "organic":
             rt = it.get("rating") or {}
             dom, url = _real_site(it)
@@ -208,7 +210,29 @@ def serp(keyword: str, location: int, language: str | None = None, depth: int = 
             text = " ".join((el.get("text") or el.get("markdown") or "") for el in it.get("items") or [])
             aio = {"references": [{"domain": _dom(x.get("domain")), "url": x.get("url"), "title": x.get("title") or x.get("source")}
                                   for x in refs if x.get("domain") or x.get("url")], "text": (it.get("markdown") or text)[:6000]}
-    return {"items": org, "local_pack": pack, "ai_overview": aio, "features": feats, "total": (res[0].get("se_results_count") if res else None)}
+    return {"items": org, "local_pack": pack, "ai_overview": aio, "features": feats, "total": (res[0].get("se_results_count") if res else None),
+            "feature_domains": {k: sorted(v) for k, v in fdoms.items()}}
+
+
+def _feature_domains(node, depth: int = 0) -> set[str]:
+    """Every site linked inside one SERP feature (a featured snippet, People Also Ask answers, videos, …)."""
+    out: set[str] = set()
+    if depth > 4:
+        return out
+    if isinstance(node, dict):
+        for k in ("domain", "url", "source_url"):
+            v = node.get(k)
+            if isinstance(v, str) and v:
+                d = _dom(v)
+                if d and "." in d:
+                    out.add(d)
+        for v in node.values():
+            if isinstance(v, (dict, list)):
+                out |= _feature_domains(v, depth + 1)
+    elif isinstance(node, list):
+        for v in node[:50]:
+            out |= _feature_domains(v, depth + 1)
+    return out
 
 
 def maps(keyword: str, lat: float, lng: float, language: str = "en", zoom: int = 15) -> list[dict]:

@@ -1164,8 +1164,38 @@ def get_project(pid: int, days: int = 90, user=User):
     p = _own("projects", pid, user)
     r = report.rankings(pid, days)
     p.update({"keywords": r["keywords"], "stats": r["stats"], "trend": r["trend"], "competitors": r["competitors"],
-              "competitor_stats": r["competitor_stats"], "checking": rank.is_checking(pid)})
+              "competitor_stats": r["competitor_stats"], "checking": rank.is_checking(pid), "share_of_voice": r["share_of_voice"],
+              "serp_features": r["serp_features"], "landing_pages": r["landing_pages"], "tags": r["tags"]})
     return p
+
+
+@app.get("/api/projects/{pid}/cannibalization")
+async def project_cannibalization(pid: int, user=User):
+    p = _own("projects", pid, user)
+    return {"items": await _run(rank.cannibalization, p, user["id"]), "gsc": bool(free.gsc_site_for(user["id"], p["domain"]))}
+
+
+class TagsIn(BaseModel):
+    keyword_ids: list[int]
+    add: list[str] = []
+    remove: list[str] = []
+
+
+@app.post("/api/projects/{pid}/tags")
+def project_tags(pid: int, body: TagsIn, user=User):
+    _own("projects", pid, user)
+    clean = lambda xs: [t for t in dict.fromkeys(re.sub(r"\s+", " ", x).strip()[:30] for x in xs) if t]  # noqa: E731
+    add, rem = clean(body.add), set(clean(body.remove))
+    n = 0
+    for kid in body.keyword_ids[:2000]:
+        row = db.query_one("SELECT tags FROM tracked_keywords WHERE id=? AND project_id=?", (kid, pid))
+        if not row:
+            continue
+        tags = [t for t in json.loads(row["tags"] or "[]") if t not in rem]
+        tags += [t for t in add if t not in tags]
+        db.execute("UPDATE tracked_keywords SET tags=? WHERE id=?", (json.dumps(tags[:20]), kid))
+        n += 1
+    return {"updated": n}
 
 
 @app.get("/api/projects/{pid}/dashboard")

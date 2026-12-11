@@ -343,6 +343,15 @@ def _gsc_query(uid, site, start, end, dims, limit=1000, filters=None):
              "position": round(r.get("position", 0), 1)} for r in d.get("rows", [])]
 
 
+def gsc_query_pages(uid: int, site: str, keywords: list[str], days: int = 28) -> list[dict]:
+    """Which of your pages Google showed for each of these searches (query + page rows), lower-cased queries."""
+    end = date.today() - timedelta(days=2)
+    start = end - timedelta(days=days - 1)
+    want = {k.lower() for k in keywords}
+    rows = _gsc_query(uid, site, start.isoformat(), end.isoformat(), ["query", "page"], 5000)
+    return [{**r, "query": r["query"].lower()} for r in rows if r["query"].lower() in want]
+
+
 def gsc_report(uid: int, site: str, days: int = 28) -> dict:
     end = date.today() - timedelta(days=2)  # GSC data lags ~2 days
     start = end - timedelta(days=days - 1)

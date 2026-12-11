@@ -15,10 +15,16 @@ def rankings(pid: int, days: int = 90) -> dict:
     p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
     comps = [c for c in json.loads(p.get("competitors") or "[]") if c]
     since = time.time() - days * 86400
-    kws = db.query("SELECT id, keyword FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (pid,))
+    kws = db.query("SELECT id, keyword, tags, volume FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (pid,))
     week_ago = time.time() - 7 * 86400
     for k in kws:
-        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack, source FROM rank_history WHERE keyword_id=? AND checked>? ORDER BY checked", (k["id"], since))
+        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack, source, features, held FROM rank_history WHERE keyword_id=? AND checked>? ORDER BY checked", (k["id"], since))
+        last_f = next((h for h in reversed(hist) if h["features"] is not None), None)
+        k["features"] = json.loads(last_f["features"]) if last_f else None
+        k["held"] = json.loads(last_f["held"] or "[]") if last_f else None
+        for h in hist:
+            h.pop("features", None), h.pop("held", None)
+        k["tags"] = json.loads(k.get("tags") or "[]")
         k["history"] = hist
         k["aio"] = hist[-1]["aio"] if hist else None
         k["aio_cited"] = hist[-1]["aio_cited"] if hist else None
@@ -57,10 +63,42 @@ def rankings(pid: int, days: int = 90) -> dict:
             daily.setdefault(d, {})[k["id"]] = h["position"]
     trend = [{"date": d, "avg": avg(list(v.values())) if any(v.values()) else None,
               "visibility": vis(list(v.values()), len(v))} for d, v in sorted(daily.items())]
-    return {"keywords": kws, "competitors": comps, "competitor_stats": comp_stats, "trend": trend, "stats": {
+
+    # Share of voice (Semrush-style): of all the clicks these searches get, roughly how many go to each site.
+    # Each keyword is weighted by its monthly searches; without volumes every keyword counts the same.
+    weighted = any(k.get("volume") for k in kws)
+    w = {k["id"]: (k.get("volume") or 0) if weighted else 1 for k in kws}
+    tw = sum(w.values()) or 1
+
+    def sov(pos_of):
+        return round(sum(_ctr(pos_of(k)) * w[k["id"]] for k in kws if pos_of(k)) / tw * 100, 1)
+    share = {p["domain"]: sov(lambda k: k["position"]), **{c: sov(lambda k, c=c: k["competitors"].get(c)) for c in comps}}
+
+    # SERP features across the tracked keywords: how often each shows, and how often you're in it
+    feats: dict[str, dict] = {}
+    for k in kws:
+        for f in k["features"] or []:
+            e = feats.setdefault(f, {"feature": f, "shown": 0, "held": 0})
+            e["shown"] += 1
+            e["held"] += f in (k["held"] or [])
+    # Landing pages: your pages that rank, and for what
+    pages: dict[str, dict] = {}
+    for k in kws:
+        if k["url"] and k["position"]:
+            e = pages.setdefault(k["url"], {"url": k["url"], "keywords": [], "volume": 0, "best": 100, "top10": 0})
+            e["keywords"].append(k["keyword"])
+            e["volume"] += k.get("volume") or 0
+            e["best"] = min(e["best"], k["position"])
+            e["top10"] += k["position"] <= 10
+    tags = sorted({t for k in kws for t in k["tags"]})
+    return {"keywords": kws, "competitors": comps, "competitor_stats": comp_stats, "trend": trend,
+            "share_of_voice": {"weighted": weighted, "sites": share},
+            "serp_features": sorted(feats.values(), key=lambda e: -e["shown"]),
+            "landing_pages": sorted(pages.values(), key=lambda e: (-len(e["keywords"]), e["best"])), "tags": tags,
+            "stats": {
         "tracked": len(kws), "top3": sum(1 for x in ranked if x <= 3), "top10": sum(1 for x in ranked if x <= 10),
         "top100": len(ranked), "avg_position": avg(checked) if ranked else None,
-        "visibility": vis(ranked, len(kws))}}
+        "visibility": vis(ranked, len(kws)), "features_held": sum(len(k["held"] or []) for k in kws)}}
 
 
 def dashboard(pid: int, user: dict) -> dict:

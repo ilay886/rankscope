@@ -330,6 +330,11 @@ MIGRATIONS = [
     ("projects", "health_every", "INTEGER NOT NULL DEFAULT 14"),
     ("projects", "last_health", "REAL"),
     ("projects", "health_data", "TEXT"),
+    ("rank_history", "features", "TEXT"),  # JSON list: SERP features Google showed (featured_snippet, people_also_ask, …)
+    ("rank_history", "held", "TEXT"),      # JSON list: the ones where your site appears
+    ("tracked_keywords", "tags", "TEXT NOT NULL DEFAULT '[]'"),
+    ("tracked_keywords", "volume", "INTEGER"),
+    ("tracked_keywords", "volume_at", "REAL"),
 ]
 
 

@@ -58,8 +58,10 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
             except Exception as e:  # noqa: BLE001
                 errors.append(str(e))
                 site = None
+        if paid:
+            _refresh_volumes(project, kws)
         for k in kws:
-            results, aio, pack, from_dfs = None, None, None, False
+            results, aio, pack, from_dfs, feats, held = None, None, None, False, None, None
             if paid:
                 try:
                     sr = dfs.serp(k["keyword"], project["location_code"], device=project.get("device") or "desktop", ai_overview=True,
@@ -69,6 +71,7 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                     pk = next((x for x in sr.get("local_pack") or [] if _match(x["domain"], project["domain"])
                                or (brand and brand in (x["title"] or "").lower())), None)
                     pack = pk["position"] if pk else None
+                    feats, held = serp_features(sr, project["domain"], bool(pk))
                 except dfs.DFSError as e:
                     errors.append(f"{k['keyword']}: {e}")
                     if "limit" in str(e) or "balance" in str(e):
@@ -89,9 +92,11 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
             else:
                 continue
             new_pos[k["id"]] = (pos, src)
-            db.execute("INSERT INTO rank_history(keyword_id, checked, position, url, aio, aio_cited, pack, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            db.execute("INSERT INTO rank_history(keyword_id, checked, position, url, aio, aio_cited, pack, source, features, held) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                        (k["id"], now, pos, url, None if src != "google" else int(bool(aio)),
-                        None if not aio else int(any(_match(x["domain"], project["domain"]) for x in aio["references"])), pack, src))
+                        None if not aio else int(any(_match(x["domain"], project["domain"]) for x in aio["references"])), pack, src,
+                        json.dumps(feats) if feats is not None else None, json.dumps(held) if held is not None else None))
             if results is not None:
                 for c in comps:
                     hit = next((r for r in results if _match(r["domain"], c)), None)
@@ -104,6 +109,95 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
     finally:
         with _lock:
             _checking.discard(project_id)
+
+
+# SERP features worth tracking, in the order Semrush lists them. Ads, related searches etc. are left out.
+FEATURES = ["ai_overview", "featured_snippet", "local_pack", "people_also_ask", "video", "images", "top_stories",
+            "knowledge_graph", "shopping", "discussions_and_forums", "perspectives", "twitter", "jobs", "events"]
+
+
+def serp_features(sr: dict, domain: str, in_pack: bool = False) -> tuple[list[str], list[str]]:
+    """(features Google showed, the ones where your site appears)."""
+    shown = [f for f in FEATURES if f in (sr.get("features") or [])]
+    fd = sr.get("feature_domains") or {}
+    held = [f for f in shown if any(_match(d, domain) for d in fd.get(f, []))]
+    if in_pack and "local_pack" in shown and "local_pack" not in held:
+        held.append("local_pack")
+    aio = sr.get("ai_overview") or {}
+    if "ai_overview" in shown and "ai_overview" not in held and any(_match(x.get("domain"), domain) for x in aio.get("references") or []):
+        held.append("ai_overview")
+    return shown, [f for f in FEATURES if f in held]
+
+
+def _refresh_volumes(project: dict, kws: list[dict]) -> None:
+    """Monthly search volume per tracked keyword, refreshed every 30 days (for share of voice and sorting)."""
+    stale = [k["keyword"] for k in db.query("SELECT keyword, volume_at FROM tracked_keywords WHERE project_id=?", (project["id"],))
+             if not k["volume_at"] or time.time() - k["volume_at"] > 30 * 86400]
+    want = {k["keyword"] for k in kws}
+    stale = [k for k in stale if k in want]
+    if not stale:
+        return
+    try:
+        vols = dfs.volumes(stale, project["location_code"], project.get("language_code"))
+    except dfs.DFSError as e:
+        print(f"[rank volumes] {e}")
+        return
+    now = time.time()
+    for k in stale:
+        v = vols.get(k) or vols.get(k.lower()) or {}
+        db.execute("UPDATE tracked_keywords SET volume=?, volume_at=? WHERE project_id=? AND keyword=?",
+                   (v.get("volume"), now, project["id"], k))
+
+
+def cannibalization(project: dict, uid: int | None, days: int = 30) -> list[dict]:
+    """Keywords where more than one of your pages competes.
+
+    * Ranking history: Google kept swapping which of your pages it shows (2+ different URLs in the last `days`).
+    * Search Console (if connected): 2+ of your pages each get a real share of the impressions for the search.
+    """
+    out: dict[str, dict] = {}
+    since = time.time() - days * 86400
+    kws = db.query("SELECT id, keyword FROM tracked_keywords WHERE project_id=?", (project["id"],))
+    for k in kws:
+        hist = db.query("SELECT checked, position, url FROM rank_history WHERE keyword_id=? AND checked>? AND url IS NOT NULL "
+                        "ORDER BY checked", (k["id"], since))
+        urls: dict[str, dict] = {}
+        swaps, last = 0, None
+        for h in hist:
+            u = urls.setdefault(h["url"], {"url": h["url"], "times": 0, "best": None})
+            u["times"] += 1
+            if h["position"]:
+                u["best"] = min(u["best"] or 999, h["position"])
+            if last and h["url"] != last:
+                swaps += 1
+            last = h["url"]
+        if len(urls) >= 2:
+            out[k["keyword"]] = {"keyword": k["keyword"], "source": "rankings", "swaps": swaps,
+                                 "pages": sorted(urls.values(), key=lambda x: -x["times"])}
+    site = free.gsc_site_for(uid, project["domain"]) if uid else None
+    if site and kws:
+        try:
+            from . import google
+            rows = google.gsc_query_pages(uid, site, [k["keyword"] for k in kws], 28)
+        except Exception as e:  # noqa: BLE001
+            print(f"[cannibalization] {e}")
+            rows = []
+        by_q: dict[str, list] = {}
+        for r in rows:
+            by_q.setdefault(r["query"], []).append(r)
+        for q, pages in by_q.items():
+            tot = sum(p["impressions"] for p in pages) or 1
+            real = [p for p in pages if p["impressions"] / tot >= 0.1 and p["impressions"] >= 5]
+            if len(real) >= 2:
+                key = next((k["keyword"] for k in kws if k["keyword"].lower() == q), q)
+                e = out.get(key)
+                gp = [{"url": p["page"], "impressions": p["impressions"], "clicks": p["clicks"], "position": p["position"],
+                       "share": round(p["impressions"] / tot * 100)} for p in sorted(real, key=lambda p: -p["impressions"])]
+                if e:
+                    e["source"], e["gsc_pages"] = "both", gp
+                else:
+                    out[key] = {"keyword": key, "source": "gsc", "swaps": None, "pages": [], "gsc_pages": gp}
+    return sorted(out.values(), key=lambda x: -(len(x.get("gsc_pages") or x["pages"])))
 
 
 def _drop_alerts(project, kws, before, after):
