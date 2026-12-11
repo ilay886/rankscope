@@ -257,8 +257,78 @@ views.settings = async (p) => {
 // ===== AI Search & GEO tab =====
 async function projectAISearch(pr, el, p) {
   const sub = p.sub || "visibility";
-  el.innerHTML = `<div class="subtabs">${[["visibility", "AI visibility"], ["booster", "🚀 AI Booster"], ["geo", "GEO optimizer"]].map(([k, l]) => `<a class="${k === sub ? "active" : ""}" href="#/project?id=${pr.id}&tab=aivis&sub=${k}">${l}</a>`).join("")}</div><div id="ais"></div>`;
-  return sub === "geo" ? projectGEO(pr, $("#ais")) : sub === "booster" ? projectBooster(pr, $("#ais")) : projectAIVis(pr, $("#ais"));
+  el.innerHTML = `<div class="subtabs">${[["visibility", "AI visibility"], ["gap", "🥊 Competitor gap"], ["sites", "🔗 AI-trusted sites"], ["booster", "🚀 AI Booster"], ["geo", "GEO optimizer"]].map(([k, l]) => `<a class="${k === sub ? "active" : ""}" href="#/project?id=${pr.id}&tab=aivis&sub=${k}">${l}</a>`).join("")}</div><div id="ais"></div>`;
+  return sub === "geo" ? projectGEO(pr, $("#ais")) : sub === "booster" ? projectBooster(pr, $("#ais")) : sub === "gap" ? projectAIGap(pr, $("#ais"))
+    : sub === "sites" ? projectAISites(pr, $("#ais")) : projectAIVis(pr, $("#ais"));
+}
+
+const AI_ENG = { chatgpt: "ChatGPT", perplexity: "Perplexity", google_ai: "Google AI", chatbot: "AI chatbot" };
+const noAIChecks = (pr) => `<div class="card section"><p>No AI checks yet. Open <a href="#/project?id=${pr.id}&tab=aivis">AI visibility</a>, add the questions your customers ask, and run a check. Then come back here.</p></div>`;
+
+async function projectAIGap(pr, el) {
+  el.innerHTML = loading();
+  const seq = navSeq;
+  let g;
+  try { g = await api(`/api/projects/${pr.id}/aigap`); } catch (e) { if (seq === navSeq) el.innerHTML = errorBox(e); return; }
+  if (seq !== navSeq) return;
+  const intro = `<div class="card geo-intro"><div><h2 style="margin:0">🥊 AI competitor gap</h2><p class="muted" style="margin:4px 0 0;font-size:13px">For each question your customers ask AI, who gets named: you, your competitors, or both. Start with the questions you lose: see the competitor page the AI quoted, then answer the question better on your site and get listed where the AI looked.</p></div>
+    <a class="btn secondary" href="#/project?id=${pr.id}&tab=aivis">Run a new AI check</a></div>`;
+  if (!g.checked) { el.innerHTML = intro + noAIChecks(pr); return; }
+  const lose = g.prompts.filter((x) => x.status === "lose").length;
+  const ST = { win: ["✓ Only you", "pass"], shared: ["Shared", "warn"], lose: ["✕ They win", "fail"], nobody: ["Nobody named", ""] };
+  el.innerHTML = intro + `<div class="kpis section">${kpi("You're named in", g.you_share + "%", `of ${g.checked} questions`, true)}
+      ${kpi("Questions you lose", lose, "AI named someone else, not you")}
+      ${g.competitors.slice(0, 3).map((c) => kpi(c.domain, c.share + "%", `named · beats you on ${c.wins}`)).join("")}</div>
+    ${g.has_competitors ? "" : `<div class="card vol-note" style="margin-bottom:16px">Add your competitors in the project's <a href="#/project?id=${pr.id}&tab=settings">Settings</a> to see who beats you on each question. Below, “named instead” shows any business the AI recommended.</div>`}
+    <div class="grid g2" style="grid-template-columns:1.6fr 1fr"><div class="card"><div class="card-head"><h2>Question by question</h2>
+      <div class="tabs" style="margin:0;border:0" id="gapF">${[["all", "All"], ["lose", "You lose"], ["shared", "Shared"], ["win", "You win"]].map(([k, l], i) => `<button class="tab ${i ? "" : "active"}" data-f="${k}">${l}</button>`).join("")}</div></div><div id="gapRows"></div></div>
+      <div>${g.competitors.length ? `<div class="card"><h2>Competitors in AI answers</h2>${g.competitors.map((c) => `<div class="section" style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(c.domain)}</b><span class="muted" style="font-size:12px">named in ${c.named} · beats you on <b style="color:var(--bad)">${c.wins}</b></span></div>
+          ${c.pages.length ? `<div class="muted" style="font-size:12px;margin-top:4px">Pages the AI quoted:</div>${c.pages.map((p) => `<div style="font-size:12px">${urlCell(p.url)} <span class="muted">×${p.count}</span></div>`).join("")}` : '<div class="muted" style="font-size:12px">The AI named them from memory or other sites, not their own pages.</div>'}</div>`).join("")}</div>` : ""}
+        ${g.others.length ? `<div class="card section"><h2>Also named instead of you</h2>${g.others.map((o) => `<div class="check-row"><span class="check-icon warn">${o.count}</span><div><b dir="auto">${esc(o.name)}</b></div></div>`).join("")}</div>` : ""}
+        <div class="card section"><h2>Your pages the AI quoted</h2>${g.your_pages.length ? g.your_pages.map((p) => `<div style="font-size:13px">${urlCell(p.url)} <span class="muted">×${p.count}</span></div>`).join("") : '<p class="muted" style="font-size:13px;margin:0">None yet. Pages that answer one question clearly, with FAQ schema, get quoted most. The <a href="#/project?id=' + pr.id + '&tab=aivis&sub=geo">GEO optimizer</a> fixes that.</p>'}</div></div></div>`;
+  const draw = (f) => {
+    const rows = g.prompts.filter((x) => f === "all" || x.status === f);
+    $("#gapRows").innerHTML = rows.length ? rows.map((x) => `<div class="check-row"><span class="check-icon ${ST[x.status][1]}">${x.status === "win" ? "✓" : x.status === "lose" ? "✕" : x.status === "shared" ? "=" : "–"}</span><div class="grow" style="min-width:0">
+      <b dir="auto">${esc(x.prompt)}</b> <span class="muted" style="font-size:12px">· ${ST[x.status][0]}</span>
+      <div class="d">You: ${Object.entries(x.you).map(([e, v]) => `<span class="chip ${v ? "transactional" : ""}" style="font-size:11px">${v ? "✓" : "✕"} ${esc(AI_ENG[e] || e)}</span>`).join(" ")}</div>
+      ${Object.keys(x.rivals).length ? `<div class="d">Competitors: ${Object.entries(x.rivals).map(([c, es]) => `<b>${esc(c)}</b> <span class="muted">(${es.map((e) => esc(AI_ENG[e] || e)).join(", ")})</span>`).join(" · ")}</div>` : ""}
+      ${x.others.length ? `<div class="d">Named instead: ${x.others.map(esc).join(", ")}</div>` : ""}</div></div>`).join("") : '<p class="muted">No questions here.</p>';
+  };
+  $("#gapF").onclick = (e) => { const b = e.target.closest("[data-f]"); if (!b) return; $("#gapF").querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === b)); draw(b.dataset.f); };
+  draw("all");
+}
+
+async function projectAISites(pr, el) {
+  el.innerHTML = loading();
+  const seq = navSeq;
+  let s;
+  try { s = await api(`/api/projects/${pr.id}/aisites`); } catch (e) { if (seq === navSeq) el.innerHTML = errorBox(e); return; }
+  if (seq !== navSeq) return;
+  const intro = `<div class="card geo-intro"><div><h2 style="margin:0">🔗 Sites AI trusts</h2><p class="muted" style="margin:4px 0 0;font-size:13px">Every site ChatGPT, Perplexity and Google AI cited when answering your customers' questions. A link or mention on these sites helps twice: Google ranks you higher, and the AI finds you next time it looks there. Sites used when the AI named someone else come first.</p></div>
+    <button class="btn" id="aisAll" ${s.linkable ? "" : "disabled"}>+ Add ${s.linkable} to Link Building</button></div>`;
+  if (!s.checked) { el.innerHTML = intro + noAIChecks(pr); return; }
+  const KIND = { directory: "📇 Directory", list: "🏆 Best-of list", news: "📰 News", forum: "💬 Forum", site: "🔎 Site", competitor: "🥊 Competitor" };
+  el.innerHTML = intro + `<div class="card section"><div id="aisT"></div></div>`;
+  makeTable($("#aisT"), { csv: `${pr.domain}-ai-trusted-sites`, rows: s.sites, pageSize: 60, empty: "The AI didn't show sources for these questions. ChatGPT and Perplexity checks (DataForSEO) and Google AI show sources.", columns: [
+    { key: "domain", label: "Site", render: (x) => `<a href="${esc(safeHref(x.url || "https://" + x.domain))}" target="_blank" rel="noopener">${esc(x.domain)}</a>${x.title ? `<div class="muted" style="font-size:11px">${esc(x.title.slice(0, 80))}</div>` : ""}`, csv: (x) => x.domain },
+    { key: "kind", label: "Type", render: (x) => esc(KIND[x.kind] || x.kind) + (x.directory ? ` <span class="muted">(${esc(x.directory)})</span>` : "") },
+    { key: "questions", label: "Questions", num: true },
+    { key: "missed", label: "When you weren't named", num: true, render: (x) => (x.missed ? `<b style="color:var(--bad)">${x.missed}</b>` : "0") },
+    { key: "engines", label: "Cited by", value: (x) => x.engines.length, csv: (x) => x.engines.join("; "), render: (x) => x.engines.map((e) => esc(AI_ENG[e] || e)).join(", ") },
+    { key: "prompts", label: "For example", value: (x) => x.prompts[0] || "", render: (x) => `<span style="font-size:12px" dir="auto">${esc(x.prompts[0] || "")}</span>` },
+    { key: "act", label: "", csv: () => "", render: (x) => x.in_links ? `<a href="#/project?id=${pr.id}&tab=links" class="muted">✓ In Link Building</a>`
+      : x.kind === "directory" ? '<a class="btn secondary small" href="#/listings">Get listed</a>'
+      : x.linkable ? `<button class="btn secondary small" data-add="${esc(x.domain)}">+ Link Building</button>` : '<span class="muted" style="font-size:12px">not a link target</span>' }] });
+  const add = async (domains, btn) => {
+    btn.disabled = true;
+    try {
+      const r = await api(`/api/projects/${pr.id}/aisites/links`, { method: "POST", body: { domains } });
+      toast(r.added ? `${r.added} site${r.added > 1 ? "s" : ""} added to Link Building. Open it to find contacts and write outreach.` : "Already in Link Building.");
+      projectAISites(pr, el);
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  };
+  $("#aisT").onclick = (e) => { const b = e.target.closest("[data-add]"); if (b) add([b.dataset.add], b); };
+  $("#aisAll").onclick = () => add(s.sites.filter((x) => x.linkable && !x.in_links).map((x) => x.domain), $("#aisAll"));
 }
 
 async function projectBooster(pr, el) {

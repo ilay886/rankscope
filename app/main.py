@@ -15,7 +15,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aibooster, aigap, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -3295,6 +3295,28 @@ def aibooster_get(pid: int, user=User):
 
 class BoostAnswersIn(BaseModel):
     prompt_ids: list[int] | None = Field(default=None, max_length=10)
+
+
+@app.get("/api/projects/{pid}/aigap")
+async def ai_competitor_gap(pid: int, user=User):
+    _own("projects", pid, user)
+    return await _run(aigap.competitor_gap, pid)
+
+
+@app.get("/api/projects/{pid}/aisites")
+async def ai_trusted_sites(pid: int, user=User):
+    _own("projects", pid, user)
+    return await _run(aigap.trusted_sites, pid)
+
+
+class DomainsIn(BaseModel):
+    domains: list[str] = Field(default_factory=list, max_length=100)
+
+
+@app.post("/api/projects/{pid}/aisites/links")
+async def ai_sites_to_links(pid: int, body: DomainsIn, user=User):
+    _own("projects", pid, user)
+    return await _run(aigap.add_to_links, pid, body.domains)
 
 
 @app.post("/api/projects/{pid}/aibooster/answers")

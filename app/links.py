@@ -22,7 +22,8 @@ from .audit import _PARSER
 SKIP = ("facebook.com", "instagram.com", "youtube.com", "twitter.com", "x.com", "linkedin.com", "tiktok.com", "pinterest.", "wikipedia.org",
         "reddit.com", "quora.com", "amazon.", "google.", "apple.com", "yelp.", "tripadvisor.", "gov.", ".gov", "wix.com", "wordpress.com/log")
 TYPES = {"competitor": "Links to your competitors", "mention": "Mentions you without a link", "resource": "Resource / links page",
-         "guest": "Accepts guest articles", "local": "Local site or blog", "broken": "Has a broken link you can replace"}
+         "guest": "Accepts guest articles", "local": "Local site or blog", "broken": "Has a broken link you can replace",
+         "ai_cited": "Cited by AI answers"}
 DAILY_SEND_CAP = 25
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
