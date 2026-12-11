@@ -148,7 +148,8 @@ async function seTabKeywords(d, out, live) {
   try { r = await api(`/api/tools/organic?${qs({ d, ...loc() })}`); } catch (e) { if (live()) out.innerHTML = needsDfs(e.message); return; }
   if (!live()) return;
   const s = r.summary;
-  out.innerHTML = `<div class="metrics">${metric("Keywords", fmt(s.total), "ranking in top 100")}${metric("Traffic", fmt(s.traffic), "est. visits / month")}${metric("Top 3", fmt(s.top3))}${metric("Top 10", fmt(s.top10))}
+  const part = s.shown && s.shown < s.total ? `<p class="se-note">The site ranks for ${fmt(s.total)} keywords; the numbers and table below cover the top ${fmt(s.shown)} by traffic.</p>` : "";
+  out.innerHTML = `${part}<div class="metrics">${metric("Keywords", fmt(s.total), "ranking in top 100")}${metric("Traffic", fmt(s.traffic), "est. visits / month")}${metric("Top 3", fmt(s.top3))}${metric("Top 10", fmt(s.top10))}
       ${metric("New", `<span class="up">${fmt(s.new)}</span>`, "since last month")}${metric("Improved", `<span class="up">${fmt(s.up)}</span>`)}${metric("Declined", `<span class="down">${fmt(s.down)}</span>`)}</div>
     <div class="card"><div class="kw-filter">
         <div class="seg" id="kwMove"><button data-f="all" class="on">All</button><button data-f="new">New</button><button data-f="up">Improved</button><button data-f="down">Declined</button></div>

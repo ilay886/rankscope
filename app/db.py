@@ -325,6 +325,7 @@ MIGRATIONS = [
     ("users", "team_id", "INTEGER"),
     ("projects", "rank_area", "TEXT"),
     ("rank_history", "pack", "INTEGER"),
+    ("rank_history", "source", "TEXT"),  # google | gsc | web: positions from different sources aren't compared
     ("users", "last_login", "REAL"),
     ("projects", "health_every", "INTEGER NOT NULL DEFAULT 14"),
     ("projects", "last_health", "REAL"),

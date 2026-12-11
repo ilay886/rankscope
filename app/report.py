@@ -18,16 +18,18 @@ def rankings(pid: int, days: int = 90) -> dict:
     kws = db.query("SELECT id, keyword FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (pid,))
     week_ago = time.time() - 7 * 86400
     for k in kws:
-        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack FROM rank_history WHERE keyword_id=? AND checked>? ORDER BY checked", (k["id"], since))
+        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack, source FROM rank_history WHERE keyword_id=? AND checked>? ORDER BY checked", (k["id"], since))
         k["history"] = hist
         k["aio"] = hist[-1]["aio"] if hist else None
         k["aio_cited"] = hist[-1]["aio_cited"] if hist else None
         k["position"] = hist[-1]["position"] if hist else None
         k["url"] = hist[-1]["url"] if hist else None
         k["pack"] = hist[-1].get("pack") if hist else None  # place in Google's map pack (top 3 businesses)
-        prev = hist[-2]["position"] if len(hist) > 1 else None
+        src = hist[-1]["source"] if hist else None
+        same = [h for h in hist if not src or not h["source"] or h["source"] == src]  # don't compare across data sources
+        prev = same[-2]["position"] if len(same) > 1 else None
         k["change"] = (prev - k["position"]) if (prev and k["position"]) else None
-        wk = [h for h in hist if h["checked"] <= week_ago]
+        wk = [h for h in same if h["checked"] <= week_ago]
         k["week_change"] = (wk[-1]["position"] - k["position"]) if (wk and wk[-1]["position"] and k["position"]) else None
         k["best"] = min((h["position"] for h in hist if h["position"]), default=None)
         k["competitors"] = {}
@@ -35,23 +37,29 @@ def rankings(pid: int, days: int = 90) -> dict:
             row = db.query_one("SELECT position FROM competitor_ranks WHERE keyword_id=? AND domain=? ORDER BY checked DESC LIMIT 1", (k["id"], c))
             k["competitors"][c] = row["position"] if row else None
     ranked = [k["position"] for k in kws if k["position"]]
+    checked = [k["position"] for k in kws if k["history"]]  # None = checked but not found
 
     def vis(positions, n):
         return round(sum(_ctr(x) for x in positions if x) / max(1, n) / 0.28 * 100, 1) if n else 0
 
+    def avg(positions):
+        # like Semrush: a keyword that isn't ranking counts as position 100, so losing a keyword
+        # makes the average worse instead of quietly dropping out of it
+        return round(sum(x or 100 for x in positions) / len(positions), 1) if positions else None
+
     comp_stats = {c: {"visibility": vis([k["competitors"].get(c) for k in kws], len(kws)),
                       "top10": sum(1 for k in kws if (k["competitors"].get(c) or 99) <= 10)} for c in comps}
-    # daily average & visibility history
-    daily: dict[str, list] = {}
+    # daily average & visibility history: each keyword's last check of the day, counted once
+    daily: dict[str, dict] = {}
     for k in kws:
         for h in k["history"]:
             d = time.strftime("%Y-%m-%d", time.localtime(h["checked"]))
-            daily.setdefault(d, []).append(h["position"])
-    trend = [{"date": d, "avg": (round(sum(x for x in v if x) / len([x for x in v if x]), 1) if any(v) else None),
-              "visibility": vis(v, len(v))} for d, v in sorted(daily.items())]
+            daily.setdefault(d, {})[k["id"]] = h["position"]
+    trend = [{"date": d, "avg": avg(list(v.values())) if any(v.values()) else None,
+              "visibility": vis(list(v.values()), len(v))} for d, v in sorted(daily.items())]
     return {"keywords": kws, "competitors": comps, "competitor_stats": comp_stats, "trend": trend, "stats": {
         "tracked": len(kws), "top3": sum(1 for x in ranked if x <= 3), "top10": sum(1 for x in ranked if x <= 10),
-        "top100": len(ranked), "avg_position": round(sum(ranked) / len(ranked), 1) if ranked else None,
+        "top100": len(ranked), "avg_position": avg(checked) if ranked else None,
         "visibility": vis(ranked, len(kws))}}
 
 

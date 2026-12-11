@@ -111,17 +111,27 @@ def gsc_site_for(user_id: int, domain: str) -> str | None:
 
 
 def gsc_positions(user_id: int, site: str, keywords: list[str]) -> dict[str, tuple[float, str]]:
-    """Latest average Google position + ranking page for each keyword (last 3 days of data)."""
+    """Latest average Google position + ranking page for each keyword.
+
+    Uses the last 3 days of data; keywords with no impressions in those days fall back to the last 28 days,
+    so a quiet few days isn't reported as "dropped out". Only keywords with no impressions in 28 days are missing."""
     end = date.today() - timedelta(days=2)
-    start = end - timedelta(days=2)
-    rows = google._gsc_query(user_id, site, start.isoformat(), end.isoformat(), ["query", "page"], 25000)
     want = {k.lower() for k in keywords}
-    best: dict[str, dict] = {}
-    for r in rows:
-        q = r["query"].lower()
-        if q in want and (q not in best or r["impressions"] > best[q]["impressions"]):
-            best[q] = r
-    return {q: (r["position"], r["page"]) for q, r in best.items()}
+
+    def window(days: int, only: set[str]) -> dict[str, tuple[float, str]]:
+        rows = google._gsc_query(user_id, site, (end - timedelta(days=days - 1)).isoformat(), end.isoformat(), ["query", "page"], 25000)
+        best: dict[str, dict] = {}
+        for r in rows:
+            q = r["query"].lower()
+            if q in only and (q not in best or r["impressions"] > best[q]["impressions"]):
+                best[q] = r
+        return {q: (r["position"], r["page"]) for q, r in best.items()}
+
+    out = window(3, want)
+    missing = want - out.keys()
+    if missing:
+        out.update(window(28, missing))
+    return out
 
 
 def gsc_exact(user_id: int, keywords: list[str]) -> dict[str, dict]:

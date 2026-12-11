@@ -81,7 +81,7 @@ def _analyse(url: str, resp: httpx.Response, elapsed: float) -> dict:
         page["issues"].append("http_5xx")
     elif resp.status_code >= 400:
         page["issues"].append("http_4xx")
-    if urlparse(url).scheme == "http":
+    if urlparse(str(resp.url)).scheme == "http":  # where the page actually ended up, after redirects
         page["issues"].append("not_https")
     if elapsed > 1.5:
         page["issues"].append("slow_page")
@@ -111,9 +111,12 @@ def _analyse(url: str, resp: httpx.Response, elapsed: float) -> dict:
     links = []
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
-        if href.startswith(("mailto:", "tel:", "javascript:", "#", "data:")):
+        if href.lower().startswith(("mailto:", "tel:", "javascript:", "#", "data:")):
             continue
-        links.append(_normalise(urljoin(str(resp.url), href)))
+        try:
+            links.append(_normalise(urljoin(str(resp.url), href)))
+        except ValueError:  # malformed link (bad IPv6 host etc.): skip it, don't crash the crawl
+            continue
 
     page.update({
         "title": title, "meta_description": meta_desc, "h1": h1s[:3], "word_count": words,
@@ -232,6 +235,7 @@ async def run_audit(audit_id: int, start_url: str, max_pages: int) -> None:
 
             queue: asyncio.Queue = asyncio.Queue()
             seen = {start_url}
+            crawled = set()  # final URLs (after redirects): http://, www. and slash variants count as one page
             depth = {start_url: 0}
             await queue.put(start_url)
             last_save = 0.0
@@ -248,10 +252,14 @@ async def run_audit(audit_id: int, start_url: str, max_pages: int) -> None:
                         t0 = time.monotonic()
                         try:
                             resp = await client.get(url)
+                            final = _normalise(str(resp.url)).rstrip("/")
+                            if final in crawled:
+                                continue  # just another address for a page already audited
+                            crawled.add(final)
                             page = _analyse(url, resp, time.monotonic() - t0)
                             if resp.history:
                                 page["issues"].append("redirect")
-                        except httpx.HTTPError as e:
+                        except Exception as e:  # noqa: BLE001 - one bad page (invalid URL, blocked host...) must not stop the crawl
                             page = {"url": url, "status_code": None, "issues": ["fetch_failed"],
                                     "links": [], "error": str(e)[:200]}
                         page["depth"] = depth.get(url, 0)
@@ -259,7 +267,11 @@ async def run_audit(audit_id: int, start_url: str, max_pages: int) -> None:
                             page["issues"].append("deep_page")
                         pages.append(page)
                         for link in page.get("links", []):
-                            lp = urlparse(link)
+                            try:
+                                lp = urlparse(link)
+                                lp.netloc  # noqa: B018
+                            except ValueError:
+                                continue
                             if lp.scheme not in ("http", "https") or lp.netloc.removeprefix("www.") != host:
                                 continue
                             if SKIP_EXT.search(lp.path) or link in seen or len(seen) >= max_pages * 3:

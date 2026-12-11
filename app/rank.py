@@ -26,9 +26,9 @@ def find_position(keyword: str, project: dict) -> tuple[int | None, str | None]:
     return None, None
 
 
-def _last_position(kid: int) -> int | None:
-    row = db.query_one("SELECT position FROM rank_history WHERE keyword_id=? ORDER BY checked DESC LIMIT 1", (kid,))
-    return row["position"] if row else None
+def _last_position(kid: int) -> tuple[int | None, str | None] | None:
+    row = db.query_one("SELECT position, source FROM rank_history WHERE keyword_id=? ORDER BY checked DESC LIMIT 1", (kid,))
+    return (row["position"], row["source"]) if row else None
 
 
 def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict:
@@ -49,7 +49,7 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
         site = free.gsc_site_for(uid, project["domain"]) if uid and not paid else None  # with DataForSEO: real daily Google positions
         now = time.time()
         before = {k["id"]: _last_position(k["id"]) for k in kws}
-        new_pos: dict[int, int | None] = {}
+        new_pos: dict[int, tuple[int | None, str]] = {}
         errors = []
         gsc = {}
         if site and kws:
@@ -59,12 +59,12 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                 errors.append(str(e))
                 site = None
         for k in kws:
-            results, aio, pack = None, None, None
+            results, aio, pack, from_dfs = None, None, None, False
             if paid:
                 try:
                     sr = dfs.serp(k["keyword"], project["location_code"], device=project.get("device") or "desktop", ai_overview=True,
                                   area=project.get("rank_area") or None)
-                    results, aio = sr["items"], sr["ai_overview"]
+                    results, aio, from_dfs = sr["items"], sr["ai_overview"], True
                     brand = (project.get("brand") or "").lower().strip()
                     pk = next((x for x in sr.get("local_pack") or [] if _match(x["domain"], project["domain"])
                                or (brand and brand in (x["title"] or "").lower())), None)
@@ -78,18 +78,20 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                     results = freeweb.web_search(k["keyword"], project["location_code"], pages=1)
                 except freeweb.FreeError as e:
                     errors.append(f"{k['keyword']}: {e}")
+            google_serp = results is not None and from_dfs
             if site:
                 p, url = gsc.get(k["keyword"].lower(), (None, None))
-                pos = round(p) if p else None
+                pos, src = (round(p) if p else None), "gsc"
             elif results is not None:
                 hit = next((r for r in results if _match(r["domain"], project["domain"])), None)
                 pos, url = (hit["position"], hit["url"]) if hit else (None, None)
+                src = "google" if google_serp else "web"
             else:
                 continue
-            new_pos[k["id"]] = pos
-            db.execute("INSERT INTO rank_history(keyword_id, checked, position, url, aio, aio_cited, pack) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       (k["id"], now, pos, url, None if not paid else int(bool(aio)),
-                        None if not aio else int(any(_match(x["domain"], project["domain"]) for x in aio["references"])), pack))
+            new_pos[k["id"]] = (pos, src)
+            db.execute("INSERT INTO rank_history(keyword_id, checked, position, url, aio, aio_cited, pack, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (k["id"], now, pos, url, None if src != "google" else int(bool(aio)),
+                        None if not aio else int(any(_match(x["domain"], project["domain"]) for x in aio["references"])), pack, src))
             if results is not None:
                 for c in comps:
                     hit = next((r for r in results if _match(r["domain"], c)), None)
@@ -107,11 +109,16 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
 def _drop_alerts(project, kws, before, after):
     drops, gains = [], []
     names = {k["id"]: k["keyword"] for k in kws}
-    for kid, new in after.items():
-        old = before.get(kid)
-        if old is None:
+    for kid, (new, new_src) in after.items():
+        prev = before.get(kid)
+        if not prev or prev[0] is None:
             continue
+        old, old_src = prev
+        if old_src and old_src != new_src:
+            continue  # source changed (e.g. Search Console average vs a live search): the numbers aren't comparable
         if new is None:
+            if new_src == "web" and old > 20:
+                continue  # fell just past what a free web search can see; not worth an alarm
             drops.append(f"“{names[kid]}”: {old} → out of the results")
         elif new - old >= 3 or (old <= 10 < new):
             drops.append(f"“{names[kid]}”: {old} → {new}")

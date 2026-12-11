@@ -1140,7 +1140,7 @@ views.organic = async (p) => {
   $("#out").innerHTML = loading("Loading organic rankings…");
   let r; try { r = await api(`/api/tools/organic?${qs({ d: p.d, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
   const s = r.summary;
-  $("#out").innerHTML = `<div class="kpis">${kpi("Keywords", fmt(s.total), "ranking in top 100", true)}${kpi("Traffic", fmt(s.traffic), "est. visits / month")}${kpi("Top 3", fmt(s.top3))}${kpi("Top 10", fmt(s.top10))}${kpi("New", fmt(s.new), "since last month")}${kpi("Improved", fmt(s.up))}${kpi("Declined", fmt(s.down))}</div>
+  $("#out").innerHTML = `${s.shown && s.shown < s.total ? `<p class="muted">The site ranks for ${fmt(s.total)} keywords; the numbers and table below cover the top ${fmt(s.shown)} by traffic.</p>` : ""}<div class="kpis">${kpi("Keywords", fmt(s.total), "ranking in top 100", true)}${kpi("Traffic", fmt(s.traffic), "est. visits / month")}${kpi("Top 3", fmt(s.top3))}${kpi("Top 10", fmt(s.top10))}${kpi("New", fmt(s.new), "since last month")}${kpi("Improved", fmt(s.up))}${kpi("Declined", fmt(s.down))}</div>
     <div class="card"><div class="tabs"><button class="tab active" data-f="all">All</button><button class="tab" data-f="new">New</button><button class="tab" data-f="up">Improved</button><button class="tab" data-f="down">Declined</button></div><div id="ot"></div></div>`;
   const t = makeTable($("#ot"), { csv: `${r.target}-organic`, rows: r.items, pageSize: 100, columns: [
     { key: "keyword", label: "Keyword", render: (x) => `<a href="#/kwoverview?q=${encodeURIComponent(x.keyword)}">${esc(x.keyword)}</a>` },

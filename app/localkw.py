@@ -33,7 +33,9 @@ def parse_town(t: str) -> dict | None:
     if not parts:
         return None
     name = parts[0]
-    st = parts[1].upper() if len(parts) > 1 else "PA"
+    if len(parts) < 2:
+        return {"town": _clean(name), "state": None, "abbr": "", "label": name.title()}  # no state given: find() asks for it
+    st = parts[1].upper()
     full = STATES.get(st) or next((v for v in STATES.values() if v.upper() == st), None)
     abbr = st if st in STATES else next((k for k, v in STATES.items() if v.upper() == st), st)
     return {"town": _clean(name), "state": full or st.title(), "abbr": abbr, "label": f"{name.title()}, {abbr}"}
@@ -45,8 +47,9 @@ def default_towns(user: dict) -> list[str]:
         d = json.loads(r["data"])
         city = d.get("city")
         m = re.search(r",\s*([A-Z]{2})\s+\d{5}", d.get("address") or "")
+        st = m.group(1) if m else (d.get("state") or "")
         if city:
-            lab = f"{city}, {m.group(1) if m else 'PA'}"
+            lab = f"{city}, {st}" if st else city
             if lab not in out:
                 out.append(lab)
     return out
@@ -67,6 +70,9 @@ def find(services: list[str], towns: list[str], near_me: bool = True) -> dict:
     towns_p = [t for t in (parse_town(x) for x in towns) if t][:15]
     if not services or not towns_p:
         raise ValueError("Add at least one service and one town.")
+    no_state = [t["label"] for t in towns_p if not t["state"]]
+    if no_state:  # used to quietly assume Pennsylvania
+        raise ValueError(f"Add the state after each town, e.g. “{no_state[0]}, NJ”. Missing for: {', '.join(no_state)}.")
     rows: dict[str, dict] = {}
     notes: list[str] = []
 

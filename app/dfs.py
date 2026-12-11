@@ -5,9 +5,11 @@ keyword ideas / volumes / difficulty / intent, competitor traffic & keywords, to
 traffic history, Google Maps rankings and (with DataForSEO's Backlinks subscription) backlinks for any site.
 Every call's real cost is logged; a monthly spending limit stops calls before it's exceeded.
 """
+import contextlib
 import hashlib
 import re
 import json
+import threading
 import time
 
 import httpx
@@ -49,6 +51,29 @@ def month_spend() -> float:
     return db.query_one("SELECT COALESCE(SUM(cost),0) c FROM api_usage WHERE endpoint LIKE 'dfs:%' AND ts>=?", (_month_start(),))["c"]
 
 
+_spend_lock = threading.Lock()
+_inflight = [0.0]
+_EST = 0.05  # assumed cost of a request still running; the real cost is logged when it answers
+
+
+@contextlib.contextmanager
+def _budget(method: str, msg: str):
+    """Stop paid requests at the monthly limit, counting requests that are still running, so that many
+    parallel calls (a project check, a grid scan) can't all pass the check before any of them is billed."""
+    if method != "POST":
+        yield
+        return
+    with _spend_lock:
+        if month_spend() + _inflight[0] >= limit():
+            raise DFSError(msg)
+        _inflight[0] += _EST
+    try:
+        yield
+    finally:
+        with _spend_lock:
+            _inflight[0] = max(0.0, _inflight[0] - _EST)
+
+
 def usage() -> dict:
     rows = db.query("SELECT endpoint, COUNT(*) n, ROUND(SUM(cost), 4) cost FROM api_usage WHERE endpoint LIKE 'dfs:%' AND ts>=? "
                     "GROUP BY endpoint ORDER BY cost DESC", (_month_start(),))
@@ -70,30 +95,31 @@ def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float =
         hit = db.query_one("SELECT created, payload FROM api_cache WHERE key=?", (key,))
         if hit and time.time() - hit["created"] < ttl_h * 3600:
             return json.loads(hit["payload"])
-    if method == "POST" and month_spend() >= limit():
-        raise DFSError(f"Your DataForSEO monthly limit (${limit():.2f}) is reached — RankScope paused paid requests. "
-                       "Raise it in Settings → DataForSEO, or wait for next month.")
-    for attempt in range(3):
-        try:
-            r = http.request(method, BASE + path, json=tasks, auth=creds())
-        except httpx.HTTPError as e:
-            raise DFSError(f"Couldn't reach DataForSEO: {e}") from e
-        try:
-            sc = ((r.json().get("tasks") or [{}])[0] or {}).get("status_code")
-        except (ValueError, AttributeError):
-            sc = None
-        if sc not in (50000, 50001, 50301) or attempt == 2:  # Google-side hiccup: try again
-            break
-        time.sleep(2 + attempt * 3)
+    with _budget(method, f"Your DataForSEO monthly limit (${limit():.2f}) is reached — RankScope paused paid requests. "
+                         "Raise it in Settings → DataForSEO, or wait for next month."):
+        cost = 0.0
+        for attempt in range(3):
+            try:
+                r = http.request(method, BASE + path, json=tasks, auth=creds())
+            except httpx.HTTPError as e:
+                raise DFSError(f"Couldn't reach DataForSEO: {e}") from e
+            try:
+                j = r.json()
+                sc = ((j.get("tasks") or [{}])[0] or {}).get("status_code")
+                cost += float(j.get("cost") or 0)  # retried attempts are billed too
+            except (ValueError, AttributeError, TypeError):
+                sc = None
+            if sc not in (50000, 50001, 50301) or attempt == 2:  # Google-side hiccup: try again
+                break
+            time.sleep(2 + attempt * 3)
+        if cost:
+            db.log_usage("dfs:" + label, cost)
     if r.status_code == 401:
         raise DFSError(ERRORS[40100])
     try:
         d = r.json()
     except ValueError as e:
         raise DFSError(f"DataForSEO error {r.status_code}") from e
-    cost = float(d.get("cost") or 0)
-    if cost:
-        db.log_usage("dfs:" + label, cost)
     if d.get("status_code") != 20000:
         raise DFSError(ERRORS.get(d.get("status_code"), f"DataForSEO: {d.get('status_message')}"))
     t = (d.get("tasks") or [{}])[0]
@@ -122,7 +148,9 @@ def _lang(location: int, language: str | None) -> str:
 
 
 def _dom(u: str) -> str:
-    return (u or "").lower().removeprefix("www.")
+    """Bare domain from a domain or a pasted URL: 'https://www.Site.com/page?x' -> 'site.com'."""
+    u = re.sub(r"^[a-z][a-z0-9+.-]*://", "", (u or "").strip().lower())
+    return re.split(r"[/?#\s]", u, maxsplit=1)[0].split("@")[-1].split(":")[0].removeprefix("www.")
 
 
 def _real_site(it: dict) -> tuple[str, str]:
@@ -200,17 +228,19 @@ def _raw(method: str, path: str, tasks: list | None, label: str) -> dict:
     """Like _call, but returns the first task itself (async tasks answer 20100 'Task Created')."""
     if not ready():
         raise DFSError("Add your DataForSEO login in Settings first.")
-    if method == "POST" and month_spend() >= limit():
-        raise DFSError(f"Your DataForSEO monthly limit (${limit():.2f}) is reached. Raise it in Settings → DataForSEO.")
-    try:
-        r = http.request(method, BASE + path, json=tasks, auth=creds())
-    except httpx.HTTPError as e:
-        raise DFSError(f"Couldn't reach DataForSEO: {e}") from e
-    if r.status_code == 401:
-        raise DFSError(ERRORS[40100])
-    d = r.json()
-    if float(d.get("cost") or 0):
-        db.log_usage("dfs:" + label, float(d["cost"]))
+    with _budget(method, f"Your DataForSEO monthly limit (${limit():.2f}) is reached. Raise it in Settings → DataForSEO."):
+        try:
+            r = http.request(method, BASE + path, json=tasks, auth=creds())
+        except httpx.HTTPError as e:
+            raise DFSError(f"Couldn't reach DataForSEO: {e}") from e
+        if r.status_code == 401:
+            raise DFSError(ERRORS[40100])
+        try:
+            d = r.json()
+        except ValueError as e:
+            raise DFSError(f"DataForSEO error {r.status_code}") from e
+        if float(d.get("cost") or 0):
+            db.log_usage("dfs:" + label, float(d["cost"]))
     if d.get("status_code") != 20000:
         raise DFSError(ERRORS.get(d.get("status_code"), f"DataForSEO: {d.get('status_message')}"))
     return (d.get("tasks") or [{}])[0]
@@ -540,20 +570,24 @@ def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[di
     return [{"code": c, "name": n, "type": t} for c, n, t in hits[:limit_]]
 
 
-def ranked_changes(target: str, location: int, language: str | None = None, limit_: int = 1000) -> list[dict]:
-    """Organic rankings with each keyword's previous position (new / up / down), like Semrush's Organic Rankings."""
+def ranked_changes(target: str, location: int, language: str | None = None, limit_: int = 1000) -> tuple[list[dict], int]:
+    """Organic rankings with each keyword's previous position (new / up / down), like Semrush's Organic Rankings.
+    Returns (up to limit_ rows sorted by traffic, total number of organic keywords the site ranks for)."""
     r = _labs("ranked_keywords/live", {"target": target, "location_code": location, "language_code": _lang(location, language), "limit": limit_,
+                                       "item_types": ["organic"],  # without this, ad and snippet placements are mixed in
                                        "order_by": ["ranked_serp_element.serp_item.etv,desc"]}, "Organic rankings")
     out = []
     for it in r.get("items") or []:
         kd_ = it.get("keyword_data") or {}
         se = (it.get("ranked_serp_element") or {}).get("serp_item") or {}
         ch = se.get("rank_changes") or {}
-        out.append({**_labs_item(kd_), "position": se.get("rank_group"), "previous": ch.get("previous_rank_absolute"),
+        out.append({**_labs_item(kd_), "position": se.get("rank_group"),
+                    # DataForSEO's previous position is an absolute rank (ads and boxes counted), so compare it with the absolute rank
+                    "rank_absolute": se.get("rank_absolute"), "previous": ch.get("previous_rank_absolute"),
                     "is_new": bool(ch.get("is_new")), "is_up": bool(ch.get("is_up")), "is_down": bool(ch.get("is_down")),
                     "url": se.get("url"), "traffic": round(se.get("etv") or 0),
                     "features": ((it.get("ranked_serp_element") or {}).get("serp_item_types") or [])[:6]})
-    return out
+    return out, int(r.get("total_count") or len(out))
 
 
 def keyword_overview(keyword: str, location: int, language: str | None = None) -> dict:

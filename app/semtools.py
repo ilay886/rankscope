@@ -19,10 +19,11 @@ def _words(k: str) -> list[str]:
 
 # ---- Organic Rankings ---------------------------------------------------------------------------
 def organic(target: str, location: int, language: str | None) -> dict:
-    rows = dfs.ranked_changes(dfs._dom(target), location, language)
+    rows, total = dfs.ranked_changes(dfs._dom(target), location, language)
     for r in rows:
-        r["change"] = (r["previous"] - r["position"]) if (r["previous"] and r["position"] and not r["is_new"]) else None
-    s = {"total": len(rows), "new": sum(r["is_new"] for r in rows), "up": sum(r["is_up"] and not r["is_new"] for r in rows),
+        now = r.get("rank_absolute") or r["position"]
+        r["change"] = (r["previous"] - now) if (r["previous"] and now and not r["is_new"]) else None
+    s = {"total": total, "shown": len(rows), "new": sum(r["is_new"] for r in rows), "up": sum(r["is_up"] and not r["is_new"] for r in rows),
          "down": sum(r["is_down"] for r in rows), "top3": sum((r["position"] or 99) <= 3 for r in rows),
          "top10": sum((r["position"] or 99) <= 10 for r in rows), "traffic": sum(r["traffic"] for r in rows)}
     return {"target": dfs._dom(target), "summary": s, "items": rows}
@@ -107,17 +108,20 @@ def backlink_audit(target: str) -> dict:
 # ---- Sensor (ranking volatility from your own tracked keywords) ------------------------------------
 def sensor(uid: int, days: int = 30) -> dict:
     since = time.time() - (days + 1) * 86400
-    rows = db.query("SELECT h.keyword_id, h.checked, h.position FROM rank_history h JOIN tracked_keywords k ON k.id=h.keyword_id "
+    rows = db.query("SELECT h.keyword_id, h.checked, h.position, h.source FROM rank_history h JOIN tracked_keywords k ON k.id=h.keyword_id "
                     "JOIN projects p ON p.id=k.project_id WHERE p.user_id=? AND h.checked>? ORDER BY h.keyword_id, h.checked", (uid, since))
-    by_kw: dict[int, dict[str, int]] = defaultdict(dict)
+    by_kw: dict[int, dict[str, tuple[int, str | None]]] = defaultdict(dict)
     for r in rows:
-        by_kw[r["keyword_id"]][time.strftime("%Y-%m-%d", time.gmtime(r["checked"]))] = r["position"] or 101
+        by_kw[r["keyword_id"]][time.strftime("%Y-%m-%d", time.gmtime(r["checked"]))] = (r["position"] or 101, r["source"])
     daily: dict[str, list[int]] = defaultdict(list)
     for d in by_kw.values():
         ds = sorted(d)
         for a, b in zip(ds, ds[1:]):
-            if d[a] <= 20 and d[b] <= 20:  # like Semrush Sensor: only first-two-page results, where moves are real
-                daily[b].append(abs(d[b] - d[a]))
+            (pa, sa), (pb, sb) = d[a], d[b]
+            if sa and sb and sa != sb:
+                continue  # different data sources aren't comparable
+            if pa <= 20 or pb <= 20:  # moves into, out of, or within the first two pages; a fall from 12 to 60 counts as 12 -> 30
+                daily[b].append(abs(min(pb, 30) - min(pa, 30)))
     out = []
     for day in sorted(daily)[-days:]:
         ch = daily[day]
