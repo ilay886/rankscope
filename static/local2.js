@@ -544,15 +544,15 @@ const autoCard = (a) => {
     a.no_email ? `${a.no_email} only ha${a.no_email > 1 ? "ve" : "s"} a contact form (send those by hand)` : ""].filter(Boolean);
   return `<div class="card" id="obAuto" style="margin-bottom:14px;${a.on ? "border:2px solid #22a06b" : ""}">
     <div class="card-head"><h2 style="margin:0">🤖 Auto-send ${a.on ? '<span class="chip transactional">On</span>' : '<span class="chip">Off</span>'}</h2>
-      ${a.owner ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label style="font-size:13px;display:flex;gap:6px;align-items:center">Per day
+      ${a.owner ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><label style="font-size:13px;display:flex;gap:6px;align-items:center">Per day, each account
         <select id="obDaily">${Array.from({ length: a.max }, (_, i) => i + 1).map((n) => `<option ${n === a.daily ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        <button class="btn secondary small" id="obRun" ${a.problem ? "disabled" : ""} title="Send the next one right now">Send next now</button>
+        <button class="btn secondary small" id="obRun" ${a.problem ? "disabled" : ""} title="Each connected account sends its next one right now">Send next now</button>
         <button class="btn small ${a.on ? "secondary" : ""}" id="obToggle" ${a.problem && !a.on ? "disabled" : ""}>${a.on ? "Turn off" : "Turn on"}</button></div>` : ""}</div>
-    <p class="muted" style="font-size:13px;margin:6px 0 0">Sends from <b>${esc(a.from)}</b>, one email an hour on weekdays 8am–5pm (Eastern), up to ${a.daily} a day, so it looks like you sending them one by one.
+    <p class="muted" style="font-size:13px;margin:6px 0 0">Sends from ${a.accounts.length ? a.accounts.map((x) => `<b>${esc(x.email)}</b>${x.error ? " (login rejected)" : ""}`).join(", ") : "your Gmail"}${a.accounts.length > 1 ? ", taking turns" : ""}: one email an hour from each account on weekdays 8am–5pm (Eastern), up to ${a.daily} a day per account, so it looks like you sending them one by one. <a href="#/settings">Add more Gmail accounts</a>.
       If there's no answer after 5 days it sends one short follow-up in the same thread. A reply or a bounce stops it for that target, and you get an alert.</p>
     ${a.problem ? `<div class="card vol-note" style="margin-top:10px">⚠ ${esc(a.problem)} <a href="#/settings">Open Settings</a></div>` : ""}
     <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:10px"><span><b>${a.queued}</b> ready to send</span><span><b>${a.followups_due}</b> follow-ups due</span>
-      <span><b>${a.sent_today}</b> of ${a.daily} sent in the last 24h</span><span class="muted">${a.last_run ? "Last run " + ago(a.last_run) : "Hasn't run yet"}${a.on && !a.in_hours ? " · waiting for sending hours" : ""}</span></div>
+      <span><b>${a.sent_today}</b> of ${a.capacity} sent in the last 24h</span><span class="muted">${a.last_run ? "Last run " + ago(a.last_run) : "Hasn't run yet"}${a.on && !a.in_hours ? " · waiting for sending hours" : ""}</span></div>
     ${warn.length ? `<div class="muted" style="font-size:12px;margin-top:6px">Not included: ${esc(warn.join("; "))}.</div>` : ""}
     ${!a.owner ? '<div class="muted" style="font-size:12px;margin-top:6px">Only the account owner can turn this on (it sends from their Gmail).</div>' : ""}</div>`;
 };
@@ -595,13 +595,13 @@ views.outreach = async () => {
   if (au && au.owner) {
     const setAuto = async (on) => { try { await api("/api/outreach/auto", { method: "POST", body: { on, daily: Number($("#obDaily").value) } }); toast(on ? "Auto-send is on." : "Auto-send is off."); views.outreach(); } catch (e) { toast(e.message, true); } };
     $("#obToggle").onclick = () => {
-      if (!au.on && !confirm(`Turn on auto-send?\n\nRankScope will email your ${au.queued} ready targets from ${au.from}, up to ${$("#obDaily").value} a day, plus one follow-up each after 5 days.`)) return;
+      if (!au.on && !confirm(`Turn on auto-send?\n\nRankScope will email your ${au.queued} ready targets from ${au.accounts.map((x) => x.email).join(", ")}, up to ${$("#obDaily").value} a day per account, plus one follow-up each after 5 days.`)) return;
       setAuto(!au.on);
     };
     $("#obDaily").onchange = () => { if (au.on) setAuto(true); };
     $("#obRun").onclick = async () => {
       $("#obRun").disabled = true; $("#obRun").textContent = "Sending…";
-      try { const r = await api("/api/outreach/auto/run", { method: "POST" }); toast(r.sent ? `Sent to ${r.sent}.` : r.followup ? `Follow-up sent to ${r.followup}.` : r.skipped || "Nothing sent.", !(r.sent || r.followup)); views.outreach(); }
+      try { const r = await api("/api/outreach/auto/run", { method: "POST" }); const done = [...r.sent.map((n) => "sent to " + n), ...r.followup.map((n) => "follow-up to " + n)]; toast(done.length ? done.join(", ").replace(/^./, (c) => c.toUpperCase()) + "." : r.skipped || "Nothing sent.", !done.length); views.outreach(); }
       catch (e) { toast(e.message, true); $("#obRun").disabled = false; $("#obRun").textContent = "Send next now"; }
     };
   }

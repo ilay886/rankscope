@@ -1314,6 +1314,33 @@ def set_email(body: EmailIn, user=User):
     return {"ok": True}
 
 
+class GmailAccountIn(BaseModel):
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=100)
+
+
+@app.get("/api/email/accounts")
+def email_accounts(user=User):
+    _admin(user)
+    return {"items": outreach.list_accounts(), "max": outreach.MAX_ACCOUNTS}
+
+
+@app.post("/api/email/accounts")
+async def email_account_add(body: GmailAccountIn, user=User):
+    """Connect another Gmail account (checks the App Password with Gmail before saving)."""
+    _admin(user)
+    try:
+        return {"items": await _run(outreach.add_account, body.email, body.password), "max": outreach.MAX_ACCOUNTS}
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.delete("/api/email/accounts")
+def email_account_remove(email: str, user=User):
+    _admin(user)
+    return {"items": outreach.remove_account(email), "max": outreach.MAX_ACCOUNTS}
+
+
 @app.post("/api/email/test")
 async def test_email(user=User):
     try:

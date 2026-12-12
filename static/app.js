@@ -2425,7 +2425,8 @@ async function extraSettingsCards(container) {
         <label>App password<input type="password" id="emp" placeholder="${e.has_password ? "•••••••• (saved)" : "16 letters"}" autocomplete="new-password"></label>
         <label>Send to (optional)<input type="text" id="emt" value="${esc(e.to)}" placeholder="same address"></label>
         <label style="flex-direction:row;display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="ema" ${e.alerts ? "checked" : ""}> Email me important alerts and weekly reports</label>
-        <div style="display:flex;gap:8px"><button class="btn">Save</button><button type="button" class="btn secondary" id="emtest">Send test email</button></div></form></div>
+        <div style="display:flex;gap:8px"><button class="btn">Save</button><button type="button" class="btn secondary" id="emtest">Send test email</button></div></form>
+      ${STATUS.user && !STATUS.user.is_admin ? "" : `<div id="gmAcc" style="margin-top:16px;border-top:1px solid var(--line,#eef0f3);padding-top:12px"></div>`}</div>
     <div class="card setup"><h2>⚡ Page Speed (optional key)</h2><p class="muted" style="margin-top:0;font-size:13px">Page Speed works without a key. If Google says its shared quota is busy, add your own free key for 25,000 tests a day:</p>
       <ol style="padding-left:18px;margin:0 0 10px;font-size:13px"><li>Enable <a href="https://console.cloud.google.com/apis/library/pagespeedonline.googleapis.com" target="_blank" rel="noopener">PageSpeed Insights API</a> in your Google Cloud project (no billing needed).</li>
         <li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Create credentials → API key</a>, restrict it to PageSpeed Insights API, copy it.</li></ol>
@@ -2444,6 +2445,32 @@ async function extraSettingsCards(container) {
     catch (err) { toast(err.message, true); }
   };
   $("#gkf").onsubmit = async (ev) => { ev.preventDefault(); await api("/api/admin/settings", { method: "POST", body: { google_api_key: $("#gki").value } }); toast("Saved."); };
+  if ($("#gmAcc")) gmailAccounts($("#gmAcc"));
+}
+
+// More Gmail accounts: outreach auto-send takes turns between all of them.
+async function gmailAccounts(box, data) {
+  let d = data;
+  if (!d) { try { d = await api("/api/email/accounts"); } catch { box.remove(); return; } }  // not the owner
+  const extra = d.items.filter((a) => !a.main);
+  box.innerHTML = `<h3 style="margin:0 0 4px">More Gmail accounts</h3>
+    <p class="muted" style="margin:0 0 8px;font-size:13px">Connect more of your Gmail accounts. Link Building outreach takes turns sending from all of them (each up to its own daily limit). Each one needs its own App Password, made while signed in to that account.</p>
+    ${d.items.length ? d.items.map((a) => `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line,#eef0f3);font-size:13px">
+        <span style="flex:1">✉ <b>${esc(a.email)}</b> ${a.main ? '<span class="chip">main</span>' : ""} ${a.error ? `<span class="chip error">${esc(a.error)}</span>` : ""}</span>
+        <span class="muted">${a.sent_today} sent today</span>${a.main ? "" : `<button type="button" class="btn secondary small" data-gmrm="${esc(a.email)}">Remove</button>`}</div>`).join("")
+      : '<p class="muted" style="font-size:13px">Connect your main Gmail above first.</p>'}
+    ${extra.length < d.max ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><input type="text" id="gmE" placeholder="another@gmail.com" style="flex:1;min-width:180px" autocomplete="off">
+      <input type="password" id="gmP" placeholder="its 16-letter App Password" style="flex:1;min-width:180px" autocomplete="new-password"><button type="button" class="btn small" id="gmAdd">+ Add account</button></div>` : ""}`;
+  box.querySelectorAll("[data-gmrm]").forEach((b) => (b.onclick = async () => {
+    if (!confirm(`Stop sending from ${b.dataset.gmrm}?`)) return;
+    try { gmailAccounts(box, await api(`/api/email/accounts?${qs({ email: b.dataset.gmrm })}`, { method: "DELETE" })); toast("Removed."); } catch (e) { toast(e.message, true); }
+  }));
+  const add = $("#gmAdd");
+  if (add) add.onclick = async () => {
+    add.disabled = true; add.textContent = "Checking with Gmail…";
+    try { gmailAccounts(box, await api("/api/email/accounts", { method: "POST", body: { email: $("#gmE").value, password: $("#gmP").value } })); toast("Connected."); }
+    catch (e) { toast(e.message, true); add.disabled = false; add.textContent = "+ Add account"; }
+  };
 }
 
 // ---------- router / boot ----------
