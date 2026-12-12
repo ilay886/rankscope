@@ -1,4 +1,5 @@
 """SQLite storage: API cache, cost log, rank tracking projects and site audits."""
+import contextvars
 import json
 import sqlite3
 import threading
@@ -9,6 +10,15 @@ from . import config
 
 _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
+
+# Per request: the oldest saved (cached) paid result used to answer it, sent to the page as X-Saved-At.
+saved_box: contextvars.ContextVar[dict | None] = contextvars.ContextVar("saved_box", default=None)
+
+
+def note_saved(ts: float) -> None:
+    box = saved_box.get()
+    if box is not None and ts and (not box.get("ts") or ts < box["ts"]):
+        box["ts"] = ts
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_cache (

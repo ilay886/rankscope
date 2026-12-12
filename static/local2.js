@@ -813,8 +813,9 @@ views.listings = async () => {
   $("#lsScan").onclick = async () => {
     if (!confirm("Re-scan every office? This takes a minute or two.")) return;
     const btn = $("#lsScan"); btn.disabled = true;
+    const seq = navSeq;
     for (const o of d.offices) { btn.textContent = `Scanning ${o.city}…`; try { await api(`/api/local/businesses/${o.id}/citations?refresh=1`); } catch (e) { toast(`${o.city}: ${e.message}`, true); } }
-    views.listings();
+    if (seq === navSeq) views.listings();
   };
 };
 

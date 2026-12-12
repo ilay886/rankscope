@@ -177,3 +177,6 @@ td.kw { min-width: 190px; }
 .sidebar .user-link, .sidebar .logout { color: var(--ink-2); }
 .sidebar .user-link b, .sidebar .user-link:hover { color: var(--ink); }
 @media (max-width: 900px) { .sidebar { left: -310px; } body.nav-open .sidebar { left: 0; box-shadow: 0 0 40px rgba(0,0,0,.25); } }
+
+/* saved-results age note (top of a page whose paid data came from RankScope's saved copy) */
+.saved-note{font-size:12px;color:#6b7280;background:#f6f7fb;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;margin:0 0 12px}

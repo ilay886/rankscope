@@ -94,6 +94,7 @@ def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float =
     if key:
         hit = db.query_one("SELECT created, payload FROM api_cache WHERE key=?", (key,))
         if hit and time.time() - hit["created"] < ttl_h * 3600:
+            db.note_saved(hit["created"])
             return json.loads(hit["payload"])
     with _budget(method, f"Your DataForSEO monthly limit (${limit():.2f}) is reached — RankScope paused paid requests. "
                          "Raise it in Settings → DataForSEO, or wait for next month."):

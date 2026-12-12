@@ -30,6 +30,7 @@ const store = {
   set(k, v) { try { localStorage.setItem("rs." + k, JSON.stringify(v)); } catch {} },
 };
 function toast(msg, err = false) {
+  if (msg === "__stale__" || /: __stale__$/.test(msg)) return;  // the page changed; nothing to say about the old one
   const t = $("#toast");
   t.textContent = msg;
   t.className = "toast" + (err ? " err" : "");
@@ -37,22 +38,60 @@ function toast(msg, err = false) {
   t._t = setTimeout(() => t.classList.add("hidden"), 3800);
 }
 let navSeq = 0;  // bumps on every page change; late responses from an old page are dropped
-async function api(path, opts = {}) {
-  const seq = navSeq;
+const inflight = new Map();  // identical saves already on their way (double clicks share one request)
+function api(path, opts = {}) {
   const o = { headers: { "Content-Type": "application/json" }, ...opts };
   if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
+  const isGet = !o.method || o.method === "GET";
+  if (isGet) return apiSend(path, o, true);
+  const key = `${o.method} ${path} ${o.body || ""}`;
+  if (inflight.has(key)) return inflight.get(key);
+  const pr = apiSend(path, o, false).finally(() => inflight.delete(key));
+  inflight.set(key, pr);
+  return pr;
+}
+async function apiSend(path, o, isGet) {
+  const seq = navSeq;
   const r = await fetch(path, o);
   let data = null;
   try { data = await r.json(); } catch {}
-  if (seq !== navSeq && (!opts.method || opts.method === "GET")) throw new Error("__stale__");
+  if (seq !== navSeq && (isGet || r.ok)) throw new Error("__stale__");  // a save still went through; only its old page is gone
   if (r.status === 401 && !path.startsWith("/api/auth")) { showAuth(); throw new Error("Please log in"); }
   if (!r.ok) {
     let d = data?.detail;
     if (Array.isArray(d)) d = d.map((x) => x.msg).join("; ");
     throw new Error(d || `Request failed (${r.status})`);
   }
+  const saved = Number(r.headers.get("X-Saved-At"));
+  if (isGet && saved) savedNote(saved);
   return data;
 }
+
+// Results that came from RankScope's saved copy (to save DataForSEO credit) say how old they are.
+function savedNote(ts) {
+  if (Date.now() / 1000 - ts < 3600) return;
+  let n = $("#savedNote");
+  if (n && Number(n.dataset.seq) === navSeq && Number(n.dataset.ts) <= ts) return;  // already showing an older one
+  if (!n || !view.contains(n)) { n = document.createElement("div"); n.id = "savedNote"; n.className = "saved-note"; view.prepend(n); }
+  n.dataset.seq = navSeq; n.dataset.ts = ts;
+  n.textContent = `Showing saved results from ${ago(ts)}. New data is fetched automatically when they expire.`;
+}
+
+// A button that was clicked, so it can be switched back on if its request fails without its own error handling.
+let lastBtn = null;
+document.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) lastBtn = { b, text: b.innerHTML }; }, true);
+window.addEventListener("unhandledrejection", (e) => {
+  const m = e.reason?.message || String(e.reason || "");
+  if (m === "__stale__" || m === "Please log in") { e.preventDefault(); return; }
+  e.preventDefault();
+  toast(m || "Something went wrong. Try again.", true);
+  if (lastBtn && lastBtn.b.isConnected && lastBtn.b.disabled) { lastBtn.b.disabled = false; lastBtn.b.innerHTML = lastBtn.text; }
+});
+
+// A page with unsaved typing registers a function here; it runs before leaving the page or closing the tab.
+let leaveHook = null;
+window.addEventListener("pagehide", () => { if (leaveHook) leaveHook(true); });
+window.addEventListener("beforeunload", (e) => { if (leaveHook && leaveHook(true) === false) { e.preventDefault(); e.returnValue = ""; } });
 function loc() {
   const code = Number($("#locSelect").value);
   const l = STATUS.locations.find((x) => x.code === code);
@@ -2163,7 +2202,7 @@ async function projectReports(pr, el) {
       <iframe id="rf" sandbox="" style="width:100%;height:600px;border:1px solid var(--line);border-radius:8px;background:#fff"></iframe></div>` : '<div class="empty">No reports yet.</div>'}</div>`;
   const show = (i) => { $("#rf").srcdoc = r.items[i].html; el.querySelectorAll("[data-r]").forEach((x) => x.classList.toggle("active", Number(x.dataset.r) === i)); };
   if (r.items.length) { show(0); el.querySelectorAll("[data-r]").forEach((x) => (x.onclick = () => show(Number(x.dataset.r)))); }
-  $("#gen").onclick = async () => { $("#gen").disabled = true; const x = await api(`/api/projects/${pr.id}/report`, { method: "POST" }); toast(x.emailed ? "Report created and emailed." : "Report created."); projectReports(pr, el); };
+  $("#gen").onclick = async () => { $("#gen").disabled = true; try { const x = await api(`/api/projects/${pr.id}/report`, { method: "POST" }); toast(x.emailed ? "Report created and emailed." : "Report created."); projectReports(pr, el); } catch (e) { toast(e.message, true); if ($("#gen")) $("#gen").disabled = false; } };
 }
 
 // ---------- Alerts ----------
@@ -2217,7 +2256,7 @@ async function monitorView(id) {
               ${x.removed.slice(0, 5).map((t) => `<div style="font-size:12px;background:var(--bad-2);padding:3px 8px;margin-top:3px;border-radius:4px;text-decoration:line-through">− ${esc(t.slice(0, 200))}</div>`).join("")}</div>`
             : `<div style="margin-top:6px;font-size:13px"><span class="chip ${x.important ? "warning" : ""}">${esc(x.label)}</span> <span style="text-decoration:line-through;color:var(--bad)">${esc(String(x.old ?? "—").slice(0, 160))}</span> → <span style="color:var(--good)">${esc(String(x.new ?? "—").slice(0, 160))}</span></div>`).join("")}</div>`).join("")
         : '<div class="empty">No changes yet. The page is checked on schedule; changes will show here.</div>'}</div></div>`;
-  $("#mc").onclick = async () => { $("#mc").disabled = true; const r = await api(`/api/monitors/${id}/check`, { method: "POST" }); toast(r.changes.length ? `${r.changes.length} change(s) found.` : "No changes."); monitorView(id); };
+  $("#mc").onclick = async () => { $("#mc").disabled = true; try { const r = await api(`/api/monitors/${id}/check`, { method: "POST" }); toast(r.changes.length ? `${r.changes.length} change(s) found.` : "No changes."); monitorView(id); } catch (e) { toast(e.message, true); if ($("#mc")) $("#mc").disabled = false; } };
   $("#md").onclick = async () => { if (confirm("Stop watching this page?")) { await api(`/api/monitors/${id}`, { method: "DELETE" }); location.hash = "#/monitor"; } };
 }
 
@@ -2378,6 +2417,7 @@ async function contentEditor(id) {
   const ed = $("#ed");
   let lastScore = d.score, dirty = false, side = "terms", sc;
   const render = () => {
+    if (!ed.isConnected) return;  // left the page before the delayed re-score ran
     sc = scoreContent(b, $("#ctitle").value, ed);
     $("#sg").innerHTML = gauge(sc.score, "Content score", 96);
     $("#sw").innerHTML = `${num(sc.words)} words (aim ${num(b.words.min)}–${num(b.words.max)}) · ${sc.heads} headings`;
@@ -2404,12 +2444,25 @@ async function contentEditor(id) {
   render();
   aiEditorTools(b, ed, changed, $("#ctitle"), () => sc);
   clearInterval(pollTimer);
+  const docBody = () => JSON.stringify({ title: $("#ctitle").value, html: ed.innerHTML, score: sc.score });
   pollTimer = setInterval(async () => {
     if (!location.hash.startsWith(`#/content?id=${id}`)) return clearInterval(pollTimer);
     if (!dirty) return;
     dirty = false;
-    try { await api(`/api/content/docs/${id}`, { method: "POST", body: { title: $("#ctitle").value, html: ed.innerHTML, score: sc.score } }); $("#saved").textContent = "Saved"; } catch { dirty = true; }
+    try { await api(`/api/content/docs/${id}`, { method: "POST", body: docBody() }); $("#saved").textContent = "Saved"; }
+    catch (e) { if (e.message !== "__stale__") { dirty = true; $("#saved").textContent = "Not saved yet — retrying…"; } }
   }, 2500);
+  // Leaving the page or closing the tab: send the last few seconds of typing right away.
+  leaveHook = (closing) => {
+    if (!dirty) return true;
+    dirty = false;
+    const body = docBody();
+    const big = body.length > 60000;  // browsers only let small requests outlive a closing tab
+    if (closing && big) { dirty = true; return false; }  // ask the browser to warn before closing
+    fetch(`/api/content/docs/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: !big })
+      .then((r) => { if (!r.ok) throw 0; }).catch(() => toast("Your last edits couldn't be saved. Open the document again to check it.", true));
+    return true;
+  };
 }
 
 // ---------- Settings additions: email + PageSpeed key ----------
@@ -2448,6 +2501,7 @@ async function extraSettingsCards(container) {
 
 // ---------- router / boot ----------
 async function route() {
+  if (leaveHook) { try { leaveHook(false); } catch {} leaveHook = null; }
   navSeq++;
   clearInterval(pollTimer); clearTimeout(pollTimer);
   document.body.classList.remove("nav-open");

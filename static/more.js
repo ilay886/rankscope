@@ -252,7 +252,7 @@ views.settings = async (p) => {
     const body = { login: $("#dfl").value.trim(), monthly_limit: Number($("#dflim").value || 20) };
     if ($("#dfp").value.trim()) body.password = $("#dfp").value.trim();
     $("#dfmsg").innerHTML = loading("Checking with DataForSEO…");
-    try { const r = await api("/api/dfs", { method: "POST", body }); STATUS.dfs = r.connected; $("#dfmsg").innerHTML = r.balance != null ? `<div class="ok-box">✓ Connected. Your DataForSEO balance: $${r.balance.toFixed(2)}</div>` : '<div class="ok-box">✓ Saved.</div>'; setTimeout(() => views.settings(p), 1800); }
+    try { const r = await api("/api/dfs", { method: "POST", body }); STATUS.dfs = r.connected; $("#dfmsg").innerHTML = r.balance != null ? `<div class="ok-box">✓ Connected. Your DataForSEO balance: $${r.balance.toFixed(2)}</div>` : '<div class="ok-box">✓ Saved.</div>'; const sq = navSeq; setTimeout(() => { if (sq === navSeq) views.settings(p); }, 1800); }
     catch (err) { $("#dfmsg").innerHTML = errorBox(err); }
   };
   if ($("#dfbal")) $("#dfbal").onclick = async () => { try { const b = await api("/api/dfs/balance"); $("#dfmsg").innerHTML = `<div class="ok-box">Balance: $${b.balance.toFixed(2)}</div>`; } catch (err) { $("#dfmsg").innerHTML = errorBox(err); } };

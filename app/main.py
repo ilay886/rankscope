@@ -1,5 +1,6 @@
 """RankScope — a self-hosted SEO toolkit. Run:  uvicorn app.main:app --port 8000"""
 import asyncio
+import contextvars
 import html as html_lib
 import json
 import time
@@ -35,7 +36,13 @@ LOCATIONS = [
 ]
 DEF_LOC = config.DEFAULT_LOCATION_CODE
 DEF_LANG = config.DEFAULT_LANGUAGE_CODE
-pool = ThreadPoolExecutor(max_workers=8)
+class _CtxPool(ThreadPoolExecutor):
+    """Worker threads see the request's context (so a saved DataForSEO result can be reported back to the page)."""
+    def submit(self, fn, /, *a, **kw):
+        return super().submit(contextvars.copy_context().run, fn, *a, **kw)
+
+
+pool = _CtxPool(max_workers=8)
 
 
 @asynccontextmanager
@@ -50,16 +57,12 @@ async def lifespan(_app: FastAPI):
         print(f"[secrets] encrypted {n} saved key(s)/password(s); the key is in {secretbox.key_path()}")
     audit.mark_interrupted()
     jobs.set_loop(asyncio.get_running_loop())
-    task = asyncio.create_task(jobs.loop()) if config.JOBS_ENABLED else None
-    leads_task = asyncio.create_task(leads.loop())
-    posts_task = asyncio.create_task(gbpposts.loop())
-    outreach_task = asyncio.create_task(outreach.loop())
+    # Everything that sends email or posts on its own runs only where background jobs are on
+    # (JOBS_ENABLED=false on a second copy or a test copy, so two copies never send twice).
+    tasks = [asyncio.create_task(f()) for f in (jobs.loop, leads.loop, gbpposts.loop, outreach.loop)] if config.JOBS_ENABLED else []
     yield
-    outreach_task.cancel()
-    leads_task.cancel()
-    posts_task.cancel()
-    if task:
-        task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 _online = bool(config.PUBLIC_URL)
@@ -79,6 +82,30 @@ async def security_headers(request: Request, call_next):
     if request.url.path.startswith("/api/"):
         h.setdefault("Cache-Control", "no-store")
     return resp
+
+
+class _SavedAt:
+    """Adds X-Saved-At to API answers built from a saved (cached) paid result, so the page can say how old it is."""
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            return await self.inner(scope, receive, send)
+        box: dict = {}
+        tok = db.saved_box.set(box)
+
+        async def send2(msg):
+            if msg["type"] == "http.response.start" and box.get("ts"):
+                msg = {**msg, "headers": [*msg.get("headers", []), (b"x-saved-at", str(int(box["ts"])).encode())]}
+            await send(msg)
+        try:
+            await self.inner(scope, receive, send2)
+        finally:
+            db.saved_box.reset(tok)
+
+
+app.add_middleware(_SavedAt)
 User = Depends(current_user)
 
 
@@ -1546,21 +1573,27 @@ async def import_page(body: ImportIn, user=User):
     url = body.url.strip()
     if not url.startswith("http"):
         url = "https://" + url
-    p = await asyncio.get_event_loop().run_in_executor(pool, content._page, url)
+    p = await _run(content._page, url)
     if not p:
         raise HTTPException(400, "Couldn't read that page's main content.")
-    r = freeweb.http.get(url, timeout=15)
-    from bs4 import BeautifulSoup as _BS
-    soup = _BS(r.text, audit._PARSER)
-    root = soup.find("article") or soup.find("main") or soup.body
-    for t in root(["script", "style", "noscript", "nav", "header", "footer", "aside", "form", "iframe", "svg"]):
-        t.extract()
-    keep = []
-    for el in root.find_all(["h1", "h2", "h3", "p", "li"]):
-        txt = el.get_text(" ", strip=True)
-        if txt:
-            tag = "p" if el.name == "li" else el.name
-            keep.append(f"<{tag}>{txt.replace('<', '&lt;')}</{tag}>")
+
+    def blocks():  # fetching and parsing run in a worker thread so other people's pages don't wait
+        r = freeweb.http.get(url, timeout=15)
+        from bs4 import BeautifulSoup as _BS
+        soup = _BS(r.text, audit._PARSER)
+        root = soup.find("article") or soup.find("main") or soup.body
+        if root is None:
+            return []
+        for t in root(["script", "style", "noscript", "nav", "header", "footer", "aside", "form", "iframe", "svg"]):
+            t.extract()
+        keep = []
+        for el in root.find_all(["h1", "h2", "h3", "p", "li"]):
+            txt = el.get_text(" ", strip=True)
+            if txt:
+                tag = "p" if el.name == "li" else el.name
+                keep.append(f"<{tag}>{txt.replace('<', '&lt;')}</{tag}>")
+        return keep
+    keep = await _run(blocks)
     return {"title": p["title"], "html": "\n".join(keep[:600])}
 
 # ---- site audit -------------------------------------------------------------------
@@ -2968,11 +3001,13 @@ async def ai_meta(body: MetaIn, user=User):
     url = body.url if body.url.startswith("http") else "https://" + body.url
     pg = await _run(content._page, url)
     if not pg:
-        r = await _run(lambda: freeweb.http.get(url, timeout=15))
-        from bs4 import BeautifulSoup as _BS
-        soup = _BS(r.text, audit._PARSER)
-        pg = {"title": soup.title.get_text(strip=True) if soup.title else "", "h1": [h.get_text(" ", strip=True) for h in soup.find_all("h1")][:2],
-              "text": soup.get_text(" ", strip=True)}
+        def read():
+            r = freeweb.http.get(url, timeout=15)
+            from bs4 import BeautifulSoup as _BS
+            soup = _BS(r.text, audit._PARSER)
+            return {"title": soup.title.get_text(strip=True) if soup.title else "", "h1": [h.get_text(" ", strip=True) for h in soup.find_all("h1")][:2],
+                    "text": soup.get_text(" ", strip=True)}
+        pg = await _run(read)
     prompt = (f"Page URL: {url}\nCurrent title: {pg.get('title')}\nH1: {pg.get('h1')}\nTarget keyword: {body.keyword or 'choose the best one for this page'}\n"
               f"Page text (excerpt): {pg.get('text', '')[:5000]}\n\nWrite 3 options. JSON: "
               '{"keyword": "...", "options": [{"title": "max 60 chars", "description": "140-155 chars", "h1": "..."}], "tips": ["..."]} '
