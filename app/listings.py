@@ -169,7 +169,7 @@ def board(uid: int) -> dict:
     dirs = [{"name": n, "domain": d, "group": g, "add_url": u, "dash_url": DASH.get(n, u)} for n, d, g, u, _r in citations.US]
     accts = {r["directory"]: {"email": r["email"] or "", "verified": bool(r["verified"]), "notes": r["notes"] or "", "updated": r["updated"]}
              for r in db.query("SELECT * FROM listing_accounts WHERE user_id=?", (uid,))}
-    cells, counts, nxt = {}, {k: 0 for k in ("live", "fix", "check", "progress", "todo", "skip")}, []
+    cells, counts, nxt = {}, {k: 0 for k in ("live", "fix", "check", "progress", "todo", "skip", "todo_missing", "todo_manual", "todo_unscanned")}, []
     for b in offices:
         scan = {r["directory"]: r for r in (local.snapshot(b["id"], "citations") or {}).get("rows", [])}
         mine = {r["directory"]: r for r in db.query("SELECT * FROM listing_status WHERE business_id=?", (b["id"],))}
@@ -186,6 +186,11 @@ def board(uid: int) -> dict:
             row[d["name"]] = c
             bucket = "progress" if st in ("working", "code", "submitted") else st
             counts[bucket] = counts.get(bucket, 0) + 1
+            if st == "todo":  # split To do by what the scan found
+                sub = ("todo_unscanned" if not s or s.get("status") == "error" else
+                       "todo_manual" if s.get("status") == "manual" else "todo_missing")
+                c["todo_kind"] = sub[5:]
+                counts[sub] = counts.get(sub, 0) + 1
             if st in ("fix", "check", "todo", "working", "code") and d["name"] in PRIORITY:
                 nxt.append({"office_id": b["id"], "office": _city(b), "directory": d["name"], "status": st,
                             "label": c["label"], "why": c["issue"] or why, "add_url": d["add_url"], "url": c["url"],

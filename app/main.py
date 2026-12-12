@@ -3122,6 +3122,55 @@ def autopilot_mode(pid: int, body: ModeIn, user=User):
     return {"ok": True}
 
 
+def _ai_answers_state(pid: int, user: dict) -> dict:
+    p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
+    site = bool(cms.get_conn(pid))
+    gbp = any(json.loads(b["data"]).get("gbp") for b in db.query("SELECT data FROM local_businesses WHERE user_id=?", (user["id"],)))
+    rows = db.query("SELECT status, COUNT(*) n FROM site_changes WHERE project_id=? AND (kind='ai_answer' OR (kind='gbp_post' AND ref LIKE '%prompt_id%')) GROUP BY status", (pid,))
+    return {"on": bool(p.get("ai_answers")), "last": p.get("ai_answers_last"), "mode": p["autopilot"], "site": site, "gbp": gbp,
+            "counts": {r["status"]: r["n"] for r in rows}}
+
+
+class AIAnswersIn(BaseModel):
+    on: bool
+
+
+@app.get("/api/projects/{pid}/ai-answers")
+def ai_answers_get(pid: int, user=User):
+    _own("projects", pid, user)
+    return _ai_answers_state(pid, user)
+
+
+@app.post("/api/projects/{pid}/ai-answers")
+def ai_answers_set(pid: int, body: AIAnswersIn, user=User):
+    _admin(user)  # it publishes to the live site and Google profile
+    _own("projects", pid, user)
+    st = _ai_answers_state(pid, user)
+    if body.on and not (st["site"] or st["gbp"]):
+        raise HTTPException(400, "Connect your website (Autopilot tab) or your Google Business Profile first, so the answers have somewhere to go.")
+    db.execute("UPDATE projects SET ai_answers=?, ai_answers_last=NULL WHERE id=?", (int(body.on), pid))
+    if body.on and st["mode"] == "off":  # Autopilot runs the weekly job; 'smart' still waits for your OK on page text and posts
+        db.execute("UPDATE projects SET autopilot='smart' WHERE id=?", (pid,))
+    return _ai_answers_state(pid, user)
+
+
+@app.post("/api/projects/{pid}/ai-answers/run")
+async def ai_answers_run(pid: int, user=User):
+    _admin(user)
+    _own("projects", pid, user)
+    if not ai.ready():
+        raise HTTPException(400, "Turn on the free AI in Settings first.")
+    p = db.query_one("SELECT * FROM projects WHERE id=?", (pid,))
+    if not p.get("ai_answers"):
+        raise HTTPException(400, "Turn AI answers on first.")
+    log: list[str] = []
+    made = await _run(autopilot.ai_answers, p, user, cms.client(pid), log, True)
+    for ch in db.query("SELECT * FROM site_changes WHERE project_id=? AND status='pending' AND kind IN ('ai_answer','gbp_post')", (pid,)):
+        if autopilot.auto_ok(p["autopilot"], ch):
+            await _run(autopilot.apply, ch["id"], user)
+    return {"made": made, "log": log, **_ai_answers_state(pid, user)}
+
+
 _running: set[int] = set()
 
 

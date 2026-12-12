@@ -511,7 +511,7 @@ const AP_MODES = [
   ["off", "Off", "Autopilot doesn't run on its own. You can still press Run now."]];
 const PLATFORMS = {
   wordpress: { name: "WordPress", icon: "🅦" }, shopify: { name: "Shopify", icon: "🛍" }, wix: { name: "Wix", icon: "✳" } };
-const KIND = { seo: ["🏷", "SEO tag"], alt: ["🖼", "Image alt text"], schema: ["🧩", "Schema markup"], content: ["✍️", "Page content"], review_reply: ["⭐", "Review reply"], gbp_post: ["📣", "Google post"], llms: ["🤖", "llms.txt (for AI engines)"] };
+const KIND = { seo: ["🏷", "SEO tag"], alt: ["🖼", "Image alt text"], schema: ["🧩", "Schema markup"], content: ["✍️", "Page content"], review_reply: ["⭐", "Review reply"], gbp_post: ["📣", "Google post"], llms: ["🤖", "llms.txt (for AI engines)"], ai_answer: ["💬", "AI answer on your page"] };
 
 async function projectAutopilot(pr, el) {
   el.innerHTML = loading("Loading Autopilot…");

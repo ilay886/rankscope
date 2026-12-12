@@ -55,6 +55,7 @@ async function projectAIVis(pr, el) {
   const ENG = s.engines;
   const has = s.prompts.some((x) => Object.keys(x.results).length);
   el.innerHTML = `${s.ai ? "" : `<div class="card ai-setup-note" style="margin-bottom:16px"><b>AI Visibility uses the free AI.</b> <a href="#/settings?ai=1">Turn it on in Settings</a>.</div>`}
+<div id="aiaBox"></div>
     ${s.provider === "ollama" ? `<div class="card vol-note">With Ollama, RankScope checks the AI's own knowledge only. Switch to Google Gemini in Settings to also check Google's AI answers with live search.</div>` : ""}
     <div class="kpis">${s.score != null ? `<div class="card kpi" title="Average over every AI answer: named at all (40), how high in the list (up to 30), links to your site (20), tone (±10). Not named = 0."><div class="label">AI visibility score</div>
         <div class="value accent">${s.score}<span style="font-size:14px;color:var(--ink-3)">/100</span></div><div class="note"><span class="chip ${s.score >= 50 ? "transactional" : s.score >= 25 ? "warning" : ""}">${esc(s.score_label)}</span>${s.trend.length > 1 && s.trend[s.trend.length - 2].score != null ? ` ${s.score - s.trend[s.trend.length - 2].score >= 0 ? "▲" : "▼"} ${Math.abs(s.score - s.trend[s.trend.length - 2].score)} vs last check` : ""}</div></div>` : ""}
@@ -67,6 +68,7 @@ async function projectAIVis(pr, el) {
       <div><div class="card"><h2>Who AI recommends</h2>${s.brands.length ? s.brands.map((b) => `<div class="bar-row ${b.you ? "you" : ""}"><span>${esc(b.name)}${b.you ? " (you)" : ""}</span><span class="bar"><span style="width:${Math.round((b.count / s.brands[0].count) * 100)}%"></span></span><b>${b.count}</b></div>`).join("") : '<p class="muted">After the first check.</p>'}</div>
         <div class="card section"><h2>Sources AI cites</h2>${s.sources.length ? s.sources.map((x) => `<div class="bar-row"><span>${esc(x.domain)}</span><span class="bar"><span style="width:${Math.round((x.count / s.sources[0].count) * 100)}%"></span></span><b>${x.count}</b></div>`).join("") + '<p class="muted" style="font-size:12px">Getting mentioned on these sites is the fastest way into AI answers.</p>' : '<p class="muted">Only for Google AI (with search).</p>'}</div>
         ${s.trend.length > 1 ? `<div class="card section"><h2>Share of voice over time</h2><div class="chart-box" style="height:160px"><canvas id="avc"></canvas></div></div>` : ""}</div></div>`;
+  aiAnswersCard(pr, $("#aiaBox"), s);
   const list = $("#avList");
   if (s.prompts.length) {
     list.innerHTML = s.prompts.map((x) => `<div class="av-row"><div class="grow"><div dir="auto"><b>${esc(x.prompt)}</b></div>
@@ -300,6 +302,30 @@ async function projectAIGap(pr, el) {
   };
   $("#gapF").onclick = (e) => { const b = e.target.closest("[data-f]"); if (!b) return; $("#gapF").querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === b)); draw(b.dataset.f); };
   draw("all");
+}
+
+// Weekly AI answers: the questions AI doesn't name you in get answered on your website and Google profile (through Autopilot).
+async function aiAnswersCard(pr, box, s) {
+  let a; try { a = await api(`/api/projects/${pr.id}/ai-answers`); } catch (e) { return; }
+  if (!box.isConnected) return;
+  const lost = (s.prompts || []).filter((x) => Object.keys(x.results).length && !Object.values(x.results).some((c) => c.mentioned)).length;
+  const n = a.counts || {}, admin = STATUS.user && STATUS.user.is_admin;
+  const where = [a.site ? "your website" : "", a.gbp ? "your Google Business Profile" : ""].filter(Boolean).join(" and ");
+  const modeTxt = { auto: "they go live by themselves (answers with missing facts wait for you)", smart: "they wait for your OK in the Autopilot tab", approve: "they wait for your OK in the Autopilot tab", off: "Autopilot is off" }[a.mode] || "";
+  box.innerHTML = `<div class="card" style="margin-bottom:16px;${a.on ? "border:2px solid #22a06b" : "border:2px dashed #8b5cf6"}"><div class="card-head" style="margin:0"><h2 style="margin:0">🤖 AI answers ${a.on ? '<span class="chip transactional">On</span>' : '<span class="chip">Off</span>'}</h2>
+      ${admin ? `<span style="display:flex;gap:6px">${a.on ? `<button class="btn secondary small" id="aiaRun">Write answers now</button>` : ""}<button class="btn small ${a.on ? "secondary" : ""}" id="aiaT">${a.on ? "Turn off" : "Turn on"}</button></span>` : ""}</div>
+    <p class="muted" style="font-size:13px;margin:6px 0 0">AI assistants recommend businesses whose sites answer the question clearly. Every week RankScope takes up to 3 questions where ChatGPT, Claude or Gemini name other roofers but not you${lost ? ` (<b>${lost}</b> right now)` : ""}, writes a short answer using only your real details, adds it to the best matching page on your website with FAQ schema, and posts it on your Google profile for each office. ${a.on ? `Right now ${esc(modeTxt)}.` : ""} Anything it can't confirm is marked [ADD: …] and never published until you fill it in. Every change can be undone.</p>
+    <div style="font-size:13px;margin-top:8px">${where ? `Goes to: <b>${where}</b>` : `<span style="color:#b45309">Connect your website in the <a href="#/project?id=${pr.id}&tab=autopilot">Autopilot tab</a> or your Google profile first.</span>`}
+      ${a.on ? ` · ${n.applied || 0} live · ${n.pending || 0} waiting for you${n.failed ? ` · ${n.failed} failed` : ""}${a.last ? ` · last run ${ago(a.last)}` : ""} · <a href="#/project?id=${pr.id}&tab=autopilot">Review in Autopilot →</a>` : ""}</div></div>`;
+  const t = box.querySelector("#aiaT");
+  if (t) t.onclick = async () => {
+    try { await api(`/api/projects/${pr.id}/ai-answers`, { method: "POST", body: { on: !a.on } }); toast(a.on ? "AI answers are off." : "AI answers are on. Press “Write answers now” or wait for this week's run."); aiAnswersCard(pr, box, s); }
+    catch (e) { toast(e.message, true); } };
+  const r = box.querySelector("#aiaRun");
+  if (r) r.onclick = async () => {
+    r.disabled = true; r.textContent = "Writing…";
+    try { const x = await api(`/api/projects/${pr.id}/ai-answers/run`, { method: "POST" }); toast(x.made ? `Wrote ${x.made} answer${x.made > 1 ? "s" : ""}. ${x.counts.pending ? "Approve them in the Autopilot tab." : ""}` : (x.log[0] || "Nothing new to answer.")); aiAnswersCard(pr, box, s); }
+    catch (e) { toast(e.message, true); r.disabled = false; r.textContent = "Write answers now"; } };
 }
 
 async function projectAIBrand(pr, el) {
