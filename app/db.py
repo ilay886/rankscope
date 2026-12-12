@@ -336,6 +336,9 @@ MIGRATIONS = [
     ("tracked_keywords", "volume", "INTEGER"),
     ("tracked_keywords", "volume_at", "REAL"),
     ("projects", "ai_brand", "TEXT"),  # JSON: last AI brand-performance analysis {ts, data}
+    ("link_prospects", "sender", "TEXT"),  # outreach Gmail account that emailed them
+    ("link_prospects", "message_id", "TEXT"),  # first email's Message-ID, so the follow-up threads under it
+    ("link_emails", "sender", "TEXT"),
 ]
 
 

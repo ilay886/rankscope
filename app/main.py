@@ -2033,6 +2033,20 @@ def listings_board(user=User):
     return listings.board(user["id"])
 
 
+class ListingsAutoIn(BaseModel):
+    on: bool
+
+
+@app.get("/api/listings/auto")
+def listings_auto_get(user=User):
+    return listings.auto_get(user["id"])
+
+
+@app.post("/api/listings/auto")
+def listings_auto_set(body: ListingsAutoIn, user=User):
+    return listings.auto_set(user["id"], body.on)
+
+
 class ListingAccountIn(BaseModel):
     directory: str = Field(max_length=100)
     email: str | None = Field(default=None, max_length=200)
@@ -3559,7 +3573,7 @@ def links_list(pid: int, user=User):
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     p = db.query_one("SELECT link_auto, link_auto_daily, link_auto_last FROM projects WHERE id=?", (pid,))
-    return {"items": rows, "counts": counts, "types": links.TYPES, "email": notify.email_enabled(), "sent_today": links.sent_today(pid),
+    return {"items": rows, "counts": counts, "types": links.TYPES, "email": not outreach._problem(), "sent_today": links.sent_today(pid),
             "auto": {"on": bool(p["link_auto"]), "daily": p["link_auto_daily"], "last": p["link_auto_last"]},
             "cap": links.DAILY_SEND_CAP, "followups": [r["id"] for r in links.followups_due(pid)], "ai": ai.ready()}
 
@@ -3584,8 +3598,8 @@ class AutoIn(BaseModel):
 @app.post("/api/projects/{pid}/links/auto")
 def links_auto(pid: int, body: AutoIn, user=User):
     _own("projects", pid, user)
-    if body.enabled and not notify.email_enabled():
-        raise HTTPException(400, "Connect your Gmail first (Settings → Email alerts) — Auto outreach sends from your own email.")
+    if body.enabled and outreach._problem():
+        raise HTTPException(400, "Add a Gmail account to send from first: Link building → Outreach → Sending accounts.")
     if body.enabled and not ai.ready():
         raise HTTPException(400, "Turn on the free AI first (Settings → AI assistant).")
     db.execute("UPDATE projects SET link_auto=?, link_auto_daily=? WHERE id=?", (int(body.enabled), body.daily, pid))
@@ -3595,8 +3609,8 @@ def links_auto(pid: int, body: AutoIn, user=User):
 @app.post("/api/projects/{pid}/links/auto/run")
 async def links_auto_run(pid: int, user=User):
     _own("projects", pid, user)
-    if not notify.email_enabled():
-        raise HTTPException(400, "Connect your Gmail first (Settings → Email alerts).")
+    if outreach._problem():
+        raise HTTPException(400, "Add a Gmail account to send from first: Link building → Outreach → Sending accounts.")
     if pid in _running:
         raise HTTPException(409, "Already running.")
     _running.add(pid)

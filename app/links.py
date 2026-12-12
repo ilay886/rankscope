@@ -167,16 +167,24 @@ def draft(prospect_id: int, user: dict, followup: bool = False) -> dict:
             "guest": "Pitch 2-3 specific, genuinely useful article ideas for their site (with a natural link back).",
             "competitor": "They link to similar businesses — introduce the business and suggest the page that would be useful to their readers.",
             "local": "Introduce the local business and suggest a collaboration: a mention, review, local guide inclusion or a guest tip.",
-            "broken": "Point out the broken link kindly and suggest the business's page as a replacement."}[pr["kind"]]
+            "broken": "Point out the broken link kindly and suggest the business's page as a replacement.",
+            "ai_cited": "Their page is one AI assistants quote when people ask who to hire. Ask to be considered for it (a mention or "
+                        "listing on that page, or an update to it), explaining briefly why the business fits their readers."
+            }.get(pr["kind"], "Introduce the business and suggest how a mention or link would be useful to their readers.")
     prompt = (f"Write a short, personal outreach email from {sender or 'the owner'} of {p['name']} ({p['domain']}) to the editor of {pr['domain']}.\n"
               f"Their page: {pr['url']} — “{pr['title']}”. Page text excerpt: {page}\nWhy we're contacting them: {pr['reason']}.\nGoal: {goal}\n"
               + ("This is a polite FOLLOW-UP to an email sent a few days ago with no answer — 2-3 sentences.\n" if followup else "")
               + "Rules: friendly and human, specific to their page (show you read it), under 130 words, no flattery overload, no pressure, "
               "no promises of payment, one clear ask, sign with the sender's name. Write in the language of their page (Hebrew for Hebrew sites). "
-              'JSON: {"subject": "...", "body": "..."}')
+              "Also set competitor to true if their site is itself a business selling the same services as us in our area (a competitor "
+              "won't link to us); a magazine, news site, directory, blog, association or review site is not a competitor. "
+              'JSON: {"subject": "...", "body": "...", "competitor": false}')
     out = ai.ask_json(prompt)
     if not isinstance(out, dict) or not out.get("body"):
         raise ai.AIError("The AI didn't return an email. Try again.")
+    if out.get("competitor") is True and not followup:
+        db.execute("UPDATE link_prospects SET status='skip', notes=COALESCE(notes,'') || ' [auto: looks like a competing business, skipped]' "
+                   "WHERE id=? AND status IN ('new','drafted')", (prospect_id,))
     db.execute("UPDATE link_prospects SET subject=?, body=?, status=CASE WHEN status='new' THEN 'drafted' ELSE status END WHERE id=?",
                (out.get("subject", "")[:200], out["body"], prospect_id))
     return out
@@ -187,28 +195,29 @@ def sent_today(pid: int) -> int:
 
 
 def send(prospect_id: int, user: dict) -> None:
+    """Send from one of the outreach Gmail accounts (Link building → Outreach → Sending accounts), taking turns.
+    A follow-up goes out from the account that sent the first email, in the same thread."""
+    from . import outreach
+    outreach.ensure()
     pr = db.query_one("SELECT * FROM link_prospects WHERE id=?", (prospect_id,))
-    c = notify.smtp_config()
-    if not (c["user"] and c["password"]):
-        raise ValueError("Set up email first (Settings → Email alerts): RankScope sends outreach from your own Gmail.")
+    if not outreach.accounts():
+        raise ValueError("Add a Gmail account to send from first: Link building → Outreach → Sending accounts.")
     if not pr["email"]:
         raise ValueError("No email address found for this site — use their contact form instead.")
     if sent_today(pr["project_id"]) >= DAILY_SEND_CAP:
         raise ValueError(f"Daily limit reached ({DAILY_SEND_CAP} emails) — sending more looks like spam to Gmail. Continue tomorrow.")
-    msg = EmailMessage()
-    msg["Subject"] = pr["subject"] or "Quick question"
-    msg["From"] = email.utils.formataddr((user.get("name") or c["user"].split("@")[0], c["user"]))
-    msg["To"] = pr["email"]
-    msg["Message-ID"] = email.utils.make_msgid(domain=c["user"].split("@")[1])
-    msg.set_content(pr["body"].rstrip() + footer(pr["project_id"]))
-    with smtplib.SMTP(c["host"], c["port"], timeout=30) as s:
-        s.starttls(context=ssl.create_default_context())
-        s.login(c["user"], c["password"])
-        s.send_message(msg)
-    db.execute("INSERT INTO link_emails(project_id, prospect_id, ts, subject, body, to_addr) VALUES (?,?,?,?,?,?)",
-               (pr["project_id"], prospect_id, time.time(), pr["subject"], pr["body"], pr["email"]))
+    followup = pr["sent_at"] is not None
+    acct = outreach.pick_account(pr.get("sender") if followup else None)
+    if not acct:
+        raise ValueError("Daily limit reached on every sending account. Continue tomorrow, or add another account on the Outreach page.")
+    thread = pr.get("message_id") if followup and (pr.get("sender") or "").lower() == acct["email"].lower() else None
+    mid = outreach.send_mail(acct, pr["email"], pr["subject"] or "Quick question", pr["body"].rstrip() + footer(pr["project_id"]), thread,
+                             user.get("name") or "")
+    db.execute("INSERT INTO link_emails(project_id, prospect_id, ts, subject, body, to_addr, sender) VALUES (?,?,?,?,?,?,?)",
+               (pr["project_id"], prospect_id, time.time(), pr["subject"], pr["body"], pr["email"], acct["email"]))
     db.execute("UPDATE link_prospects SET status=CASE WHEN status IN ('new','drafted') THEN 'contacted' ELSE status END, sent_at=?, "
-               "followups=followups + CASE WHEN sent_at IS NULL THEN 0 ELSE 1 END WHERE id=?", (time.time(), prospect_id))
+               "followups=followups + CASE WHEN sent_at IS NULL THEN 0 ELSE 1 END, sender=COALESCE(sender, ?), "
+               "message_id=COALESCE(message_id, ?) WHERE id=?", (time.time(), acct["email"], mid, prospect_id))
 
 
 def footer(pid: int) -> str:
@@ -226,6 +235,32 @@ def footer(pid: int) -> str:
 
 
 BAD_EMAIL = re.compile(r"^(no-?reply|donotreply|abuse|privacy|legal|dmca|security|postmaster|webmaster@wix|support@wordpress)", re.I)
+
+
+# words in a domain that mean "a business in this trade" (only the trades the project itself is in are used)
+TRADES = ("roof", "gutter", "siding", "exterior", "garagedoor", "garage-door", "hvac", "plumb", "electric", "solar", "window", "paint",
+          "remodel", "landscap", "lawncare", "pestcontrol", "fenc", "concrete", "paving", "insulat", "flooring", "dental", "dentist", "realty")
+
+
+def _trades(p: dict) -> list[str]:
+    kws = " ".join(r["keyword"] for r in db.query("SELECT keyword FROM tracked_keywords WHERE project_id=?", (p["id"],)))
+    text = " ".join([p.get("name") or "", p.get("brand") or "", p["domain"], kws]).lower().replace(" ", "")
+    return [t for t in TRADES if t.replace("-", "") in text]
+
+
+def not_outreach(domain: str, p: dict) -> str | None:
+    """Why a prospect shouldn't get an outreach email, or None."""
+    from . import aibooster
+    d = (domain or "").lower()
+    kind, _ = aibooster._kind(d, p["domain"])
+    if kind == "directory":
+        return "a directory: list yourself there (All listings)"
+    if kind == "forum":
+        return "a forum: answer questions there instead"
+    comps = [c.lower() for c in json.loads(p.get("competitors") or "[]") if c]
+    if any(d == c or d.endswith("." + c) for c in comps) or any(t in d for t in _trades(p)):
+        return "looks like a competing business"
+    return None
 
 
 def auto_run(pid: int, user: dict) -> dict:
@@ -255,6 +290,11 @@ def auto_run(pid: int, user: dict) -> dict:
         if room <= 0 or tried >= daily * 4:
             break
         tried += 1
+        why = not_outreach(pr["domain"], p)
+        if why:  # directories are joined through Listings; competitors won't link to you
+            db.execute("UPDATE link_prospects SET status='skip', notes=COALESCE(notes,'') || ? WHERE id=?", (f" [auto: {why}, skipped]", pr["id"]))
+            tried -= 1
+            continue
         try:
             if not pr["email"]:
                 contact(pr["id"])
@@ -265,12 +305,14 @@ def auto_run(pid: int, user: dict) -> dict:
                 continue
             if not pr["body"]:
                 draft(pr["id"], user)
+                if db.query_one("SELECT status FROM link_prospects WHERE id=?", (pr["id"],))["status"] == "skip":
+                    continue  # the AI saw it's a competing business
             send(pr["id"], user)
             stats["sent"] += 1
             room -= 1
         except Exception as e:  # noqa: BLE001
             stats["errors"].append(f"{pr['domain']}: {e}")
-            if "Daily limit" in str(e) or "Set up email" in str(e):
+            if "Daily limit" in str(e) or "Add a Gmail" in str(e):
                 break
     db.execute("UPDATE projects SET link_auto_last=? WHERE id=?", (time.time(), pid))
     if stats["sent"] or stats["followups"]:
@@ -280,30 +322,39 @@ def auto_run(pid: int, user: dict) -> dict:
 
 
 def check_replies() -> int:
-    """Look in your Gmail inbox (IMAP, same app password) for replies from prospects."""
-    c = notify.smtp_config()
-    if not (c["user"] and c["password"]) or "gmail" not in c["host"]:
-        return 0
-    waiting = db.query("SELECT id, project_id, email, sent_at FROM link_prospects WHERE status='contacted' AND email IS NOT NULL")
+    """Look for replies from prospects in the inbox of the account that emailed them (IMAP, same App Password).
+    Emails sent before outreach accounts existed went out from the alerts Gmail in Settings, so those are looked up there."""
+    from . import outreach
+    outreach.ensure()
+    waiting = db.query("SELECT id, project_id, email, sent_at, sender FROM link_prospects WHERE status='contacted' AND email IS NOT NULL")
     if not waiting:
         return 0
+    c = notify.smtp_config()
+    boxes: dict[str, tuple[str, str]] = {a["email"].lower(): (a["email"], a["password"]) for a in outreach.accounts() if not a["error"]}
+    legacy = (c["user"], c["password"]) if c["user"] and c["password"] and "gmail" in c["host"] else None
+    groups: dict[tuple, list] = {}
+    for w in waiting:
+        cred = boxes.get((w.get("sender") or "").lower()) if w.get("sender") else legacy
+        if cred:
+            groups.setdefault(cred, []).append(w)
     found = 0
-    try:
-        m = imaplib.IMAP4_SSL("imap.gmail.com", timeout=30)
-        m.login(c["user"], c["password"])
-        m.select("INBOX", readonly=True)
-        for w in waiting:
-            since = time.strftime("%d-%b-%Y", time.gmtime(w["sent_at"] or time.time()))
-            typ, data = m.search(None, "FROM", f'"{w["email"]}"', "SINCE", since)
-            if typ == "OK" and data and data[0].split():
-                db.execute("UPDATE link_prospects SET status='replied' WHERE id=?", (w["id"],))
-                p = db.query_one("SELECT user_id, domain FROM projects WHERE id=?", (w["project_id"],))
-                notify.alert(p["user_id"], "links", f"{w['email']} replied to your link outreach", "Open your Gmail to answer.",
-                             f"#/project?id={w['project_id']}&tab=links", w["project_id"])
-                found += 1
-        m.logout()
-    except Exception as e:  # noqa: BLE001
-        print(f"[links imap] {e}")
+    for (user_, pw), rows in groups.items():
+        try:
+            m = imaplib.IMAP4_SSL("imap.gmail.com", timeout=30)
+            m.login(user_, pw)
+            m.select("INBOX", readonly=True)
+            for w in rows:
+                since = time.strftime("%d-%b-%Y", time.gmtime(w["sent_at"] or time.time()))
+                typ, data = m.search(None, "FROM", f'"{w["email"]}"', "SINCE", since)
+                if typ == "OK" and data and data[0].split():
+                    db.execute("UPDATE link_prospects SET status='replied' WHERE id=?", (w["id"],))
+                    p = db.query_one("SELECT user_id, domain FROM projects WHERE id=?", (w["project_id"],))
+                    notify.alert(p["user_id"], "links", f"{w['email']} replied to your link outreach", f"Open {user_} in Gmail to answer.",
+                                 f"#/project?id={w['project_id']}&tab=links", w["project_id"])
+                    found += 1
+            m.logout()
+        except Exception as e:  # noqa: BLE001
+            print(f"[links imap] {user_}: {e}")
     return found
 
 

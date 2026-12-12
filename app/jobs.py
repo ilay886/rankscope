@@ -136,6 +136,11 @@ def _local_jobs(now: float) -> None:
             citations.recheck(r["id"], r["user_id"])
         except Exception as e:  # noqa: BLE001
             print(f"[citations] business {r['id']}: {e}")
+    try:
+        from . import listings
+        listings.auto_tick(now)  # weekly auto-scan of every office, one at a time
+    except Exception as e:  # noqa: BLE001
+        print(f"[listings auto] {e}")
 
 
 def set_loop(loop_) -> None:

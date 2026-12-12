@@ -305,7 +305,47 @@ def _sent_by(email_: str, main: bool) -> int:
     day = time.time() - 86400
     who = "(LOWER(sender)=LOWER(?)" + (" OR sender IS NULL)" if main else ")")
     return db.query_one(f"SELECT (SELECT COUNT(*) FROM outreach WHERE {who} AND sent>?) + "
-                        f"(SELECT COUNT(*) FROM outreach WHERE {who} AND followed_up>?) n", (email_, day, email_, day))["n"]
+                        f"(SELECT COUNT(*) FROM outreach WHERE {who} AND followed_up>?) + "
+                        "(SELECT COUNT(*) FROM link_emails WHERE LOWER(sender)=LOWER(?) AND ts>?) n",  # project Link Building sends too
+                        (email_, day, email_, day, email_, day))["n"]
+
+
+def pick_account(prefer: str | None = None) -> dict | None:
+    """A working account that still has room today: `prefer` (the one that sent the first email) if it can, else the least used."""
+    limit = auto_settings()["daily"]
+    ok = [a for a in accounts() if not a["error"] and _sent_by(a["email"], a["main"]) < limit]
+    if prefer:
+        same = next((a for a in ok if a["email"].lower() == prefer.lower()), None)
+        if same:
+            return same
+    return min(ok, key=lambda a: _sent_by(a["email"], a["main"])) if ok else None
+
+
+def send_mail(acct: dict, to: str, subject: str, body: str, in_reply_to: str | None = None, from_name: str = "") -> str:
+    """Send one plain-text email from an outreach account. Returns its Message-ID."""
+    import email.utils
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = email.utils.formataddr((from_name, acct["email"])) if from_name else acct["email"]
+    msg["To"] = to.strip()
+    mid = email.utils.make_msgid(domain=acct["email"].split("@")[-1])
+    msg["Message-ID"] = mid
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = in_reply_to
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP(acct["host"], acct["port"], timeout=30) as s:
+            s.starttls(context=ssl.create_default_context())
+            s.login(acct["email"], acct["password"])
+            s.send_message(msg)
+    except smtplib.SMTPAuthenticationError:
+        _mark_account(acct["email"], "Gmail rejected the login")
+        raise
+    return mid
 
 
 def sent_today(uid: int) -> int:
@@ -344,30 +384,13 @@ def auto_status(uid: int) -> dict:
 
 
 def _send(r: dict, acct: dict, followup: bool = False) -> str:
-    import email.utils
-    import smtplib
-    import ssl
-    from email.message import EmailMessage
-    msg = EmailMessage()
     subj = r.get("subject") or "Quick question"
     body = followup_text(r) if followup else (r.get("body") or "").rstrip()
     if "rather not hear" not in body.lower() and "unsubscribe" not in body.lower():
         body += "\n\n" + OPT_OUT
-    msg["Subject"] = ("Re: " + subj) if followup and not subj.lower().startswith("re:") else subj
-    msg["From"] = acct["email"]
-    msg["To"] = r["contact"].strip()
-    mid = email.utils.make_msgid(domain=acct["email"].split("@")[-1])
-    msg["Message-ID"] = mid
     same_sender = (r.get("sender") or "").lower() == acct["email"].lower() or (not r.get("sender") and acct["main"])
-    if followup and r.get("message_id") and same_sender:
-        msg["In-Reply-To"] = r["message_id"]
-        msg["References"] = r["message_id"]
-    msg.set_content(body)
-    with smtplib.SMTP(acct["host"], acct["port"], timeout=30) as s:
-        s.starttls(context=ssl.create_default_context())
-        s.login(acct["email"], acct["password"])
-        s.send_message(msg)
-    return mid
+    return send_mail(acct, r["contact"], ("Re: " + subj) if followup and not subj.lower().startswith("re:") else subj, body,
+                     r.get("message_id") if followup and same_sender else None)
 
 
 def _mine(r: dict, acct: dict) -> bool:

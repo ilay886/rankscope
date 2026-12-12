@@ -711,16 +711,20 @@ views.gbpposts = async () => {
 // ---- All listings: every directory × every office, with a status you can act on ----
 views.listings = async () => {
   view.innerHTML = loading("Loading your listings…");
-  let d; try { d = await api("/api/listings"); } catch (e) { view.innerHTML = errorBox(e); return; }
+  let d, la; try { [d, la] = await Promise.all([api("/api/listings"), api("/api/listings/auto").catch(() => null)]); } catch (e) { view.innerHTML = errorBox(e); return; }
   const COL = { live: ["#16a34a", "✓"], fix: ["#dc2626", "!"], check: ["#a855f7", "?"], working: ["#f59e0b", "…"], code: ["#f59e0b", "#"], submitted: ["#3b82f6", "↗"], todo: ["#9ca3af", "+"], skip: ["#e5e7eb", "–"] };
   const c = d.counts, groups = [...new Set(d.dirs.map((x) => x.group))];
   const chip = (oid, dn) => { const x = d.cells[oid][dn], [col, sym] = COL[x.status] || COL.todo;
     return `<button class="lchip" data-o="${oid}" data-d="${esc(dn)}" title="${esc(x.label + (x.issue ? " · " + x.issue : x.set_by_you ? "" : " · " + x.scan))}" style="width:30px;height:26px;border:0;border-radius:6px;background:${col};color:${x.status === "skip" ? "#6b7280" : "#fff"};font-weight:700;cursor:pointer">${sym}</button>`; };
   view.innerHTML = `<div class="page-head"><h1>All listings</h1><p class="muted">Every directory for every office in one place. Each listing should show the <b>same name, address and phone</b> as your Google profile and link to your website: that's what Google, Bing and AI search check. Click a square to update it. Your statuses always win over the automatic scan.</p></div>
+    ${la ? `<div class="card" id="lsAuto" style="margin-bottom:14px;${la.on ? "border:2px solid #22a06b" : ""}"><div class="card-head" style="margin:0"><h2 style="margin:0">🤖 Auto-scan ${la.on ? '<span class="chip transactional">On</span>' : '<span class="chip">Off</span>'}</h2>
+        <button class="btn small ${la.on ? "secondary" : ""}" id="lsAutoT">${la.on ? "Turn off" : "Turn on"}</button></div>
+      <p class="muted" style="font-size:13px;margin:6px 0 0">Every week RankScope checks every directory for every office by itself: finds your listings, compares the name, address and phone with your Google profile, and alerts you (🔔 and email) when a listing has wrong details or a new one shows up. It goes ${esc(la.pace)}. Adding or claiming a listing still needs you: each site has its own login and verification. Use <b>📋 Copy details</b> or the <b>⚡ Fill</b> button below to do it in a minute.</p>
+      <div style="font-size:13px;margin-top:8px"><b>${la.fresh}</b> of ${la.offices} offices scanned this week${la.last ? ` · last auto-scan ${ago(la.last)}` : ""}${la.on && la.fresh < la.offices ? " · the rest are queued" : ""}</div></div>` : ""}
     <div class="kpis">${[["Live & correct", c.live], ["Wrong details", c.fix], ["Found, check details", c.check], ["In progress", c.progress], ["To do", c.todo]].map(([l, n]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${n || 0}</div></div>`).join("")}</div>
     ${d.next.length ? `<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 6px">👉 Do next</h2><p class="muted" style="font-size:12px;margin:0 0 8px">Wrong details first (they send customers to the wrong place), then listings in progress, then ones to check, then the most important missing ones.</p>
       ${d.next.map((x) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border,#eee)"><span class="chip ${x.status === "fix" ? "error" : x.status === "todo" ? "" : x.status === "check" ? "informational" : "warning"}">${esc(x.label)}</span><b>${esc(x.directory)}</b><span class="chip">${esc(x.office)}</span><span class="muted" style="font-size:12px;flex:1;min-width:180px">${esc(x.why || "")}</span>
-        ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Listing ↗</a>` : ""}<a class="btn secondary small" href="${esc(x.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add"} ↗</a><button class="btn small" data-o="${x.office_id}" data-d="${esc(x.directory)}">Update</button></div>`).join("")}</div>` : ""}
+        ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Listing ↗</a>` : ""}<button class="btn secondary small" data-kit="${x.office_id}" title="Copy this office's exact name, address, phone, website, hours and description">📋 Copy details</button><a class="btn secondary small" href="${esc(x.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add"} ↗</a><button class="btn small" data-o="${x.office_id}" data-d="${esc(x.directory)}">Update</button></div>`).join("")}</div>` : ""}
     <div id="lsEdit"></div>
     <div class="card" style="margin-bottom:6px;padding-bottom:6px"><div class="card-head" style="margin:0"><h2 style="margin:0">🧱 Citation builder</h2><div style="display:flex;gap:6px;flex-wrap:wrap">${d.offices.map((o, i) => `<button class="btn ${i ? "secondary " : ""}small" data-cb="${o.id}">${esc(o.city)}</button>`).join("")}</div></div>
       <p class="muted" style="font-size:12px;margin:4px 0 0">Pick an office: copy its exact details, or drag its <b>⚡ Fill</b> button to your bookmarks bar once and click it on any directory's sign-up form to type everything in.</p></div>
@@ -735,6 +739,14 @@ views.listings = async () => {
         d.dirs.filter((x) => x.group === g).map((x) => `<tr><td><a href="${esc(x.add_url)}" target="_blank" rel="noopener">${esc(x.name)}</a></td>${d.offices.map((o) => `<td style="text-align:center">${chip(o.id, x.name)}</td>`).join("")}</tr>`).join("")).join("")}
       </tbody></table>
       <p class="muted" style="font-size:12px">Last scans: ${d.offices.map((o) => `${esc(o.city)} ${o.scanned ? ago(o.scanned) : "never"}`).join(" · ")}. A scan uses about 35 searches per office.</p></div>`;
+  const copyKit = async (oid) => {
+    try { const p = await api(`/api/local/businesses/${oid}/citation-pack`);
+      copyText([p.name, [p.street, p.street2].filter(Boolean).join(", "), `${p.city}, ${p.state} ${p.zip}`, p.phone, p.website, p.email, p.category, p.hours_text ? "Hours: " + p.hours_text : "", p.description_short].filter(Boolean).join("\n"));
+    } catch (e) { toast(e.message, true); } };
+  view.querySelectorAll("[data-kit]").forEach((b) => (b.onclick = () => copyKit(b.dataset.kit)));
+  if ($("#lsAutoT")) $("#lsAutoT").onclick = async () => {
+    try { await api("/api/listings/auto", { method: "POST", body: { on: !la.on } }); toast(la.on ? "Auto-scan is off." : "Auto-scan is on. The first offices are scanned within the next few runs."); views.listings(); }
+    catch (e) { toast(e.message, true); } };
   $("#lsFindAll").onclick = async () => {
     const b = $("#lsFindAll"); b.disabled = true; let n = 0;
     try {
@@ -770,10 +782,7 @@ views.listings = async () => {
         else { fb.textContent = "Not found"; toast(`No ${dn} listing found for ${o.city}. Use “Search ${dn}” to look by hand, then paste the address.`); }
       } catch (e) { toast(e.message, true); fb.disabled = false; fb.textContent = "🔎 Find listing URL"; } };
     $("#lsCB2").onclick = () => { cbShow(oid); $("#lsCB").scrollIntoView({ behavior: "smooth", block: "start" }); };
-    $("#lsCopy").onclick = async () => {
-      try { const p = await api(`/api/local/businesses/${oid}/citation-pack`);
-        copyText([p.name, [p.street, p.street2].filter(Boolean).join(", "), `${p.city}, ${p.state} ${p.zip}`, p.phone, p.website, p.email, p.category, p.hours_text ? "Hours: " + p.hours_text : "", p.description_short].filter(Boolean).join("\n"));
-      } catch (e) { toast(e.message, true); } };
+    $("#lsCopy").onclick = () => copyKit(oid);
     $("#lsSave").onclick = async () => {
       try { await api(`/api/listings/${oid}`, { method: "POST", body: { directory: dn, status: $("#lsSt").value, url: $("#lsUrl").value.trim(), issue: $("#lsIss").value.trim(), notes: $("#lsNotes").value.trim() } });
         toast("Saved"); views.listings(); } catch (e) { toast(e.message, true); } };

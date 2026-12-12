@@ -215,6 +215,84 @@ def save(uid: int, bid: int, directory: str, d: dict) -> None:
                (bid, directory, st, vals["url"], time.time(), vals["notes"], vals["issue"]))
 
 
+# ---------- Auto-scan: every office, every directory, every week ----------
+# One office per run, oldest scan first, so the searches are spread out (free search engines block bursts).
+AUTO_EVERY = 7 * 86400
+GAP_DFS, GAP_FREE = 600, 2 * 3600
+
+
+def _auto_key(uid: int) -> str:
+    return f"listings_auto_{uid}"
+
+
+def auto_get(uid: int) -> dict:
+    from . import dfs, notify
+    offices = db.query("SELECT b.id, s.fetched FROM local_businesses b LEFT JOIN local_snapshots s ON s.business_id=b.id AND s.kind='citations' "
+                       "WHERE b.user_id=?", (uid,))
+    fresh = [o for o in offices if o["fetched"] and time.time() - o["fetched"] < AUTO_EVERY]
+    return {"on": notify._setting(_auto_key(uid)) == "1", "offices": len(offices), "fresh": len(fresh),
+            "last": float(notify._setting(f"listings_auto_last_{uid}", "0") or 0) or None,
+            "pace": "about one office every 10 minutes" if dfs.ready() else "one office every 2 hours (free search; DataForSEO makes it faster)"}
+
+
+def auto_set(uid: int, on: bool) -> dict:
+    from . import google
+    google.set_setting(_auto_key(uid), "1" if on else "")
+    return auto_get(uid)
+
+
+def auto_due(now: float) -> tuple[int, int] | None:
+    """(user, office) to scan next, or None: the office whose scan is oldest (never scanned first) among users with auto-scan on."""
+    from . import dfs, notify
+    if now - float(notify._setting("listings_auto_tick", "0") or 0) < (GAP_DFS if dfs.ready() else GAP_FREE):
+        return None
+    users = [int(r["key"].rsplit("_", 1)[1]) for r in db.query("SELECT key, value FROM app_settings WHERE key LIKE 'listings\\_auto\\_%' ESCAPE '\\'")
+             if r["key"].rsplit("_", 1)[1].isdigit() and r["value"] == "1"]
+    best = None
+    for uid in users:
+        for o in db.query("SELECT b.id, s.fetched FROM local_businesses b LEFT JOIN local_snapshots s ON s.business_id=b.id AND s.kind='citations' "
+                          "WHERE b.user_id=?", (uid,)):
+            f = o["fetched"] or 0
+            if now - f >= AUTO_EVERY and (best is None or f < best[2]):
+                best = (uid, o["id"], f)
+    return best[:2] if best else None
+
+
+def auto_scan(uid: int, bid: int) -> dict:
+    """Scan one office on every directory, then alert about listings that are wrong (newly wrong after the first scan)."""
+    from . import google, notify
+    b = local.business(bid, {"id": uid})
+    old = local.snapshot(bid, "citations")
+    new = citations.scan(b)
+    was_wrong = {r["directory"] for r in (old or {}).get("rows", []) if r["status"] == "wrong"}
+    wrong = [r for r in new["rows"] if r["status"] == "wrong" and r["directory"] not in was_wrong]
+    found_new = [r for r in new["rows"] if r["status"] in ("correct", "wrong", "unverified")
+                 and r["directory"] not in {x["directory"] for x in (old or {}).get("rows", []) if x["status"] in ("correct", "wrong", "unverified")}]
+    city = _city(b)
+    if wrong:
+        notify.alert(uid, "listings", f"Wrong details on {len(wrong)} listing{'s' if len(wrong) > 1 else ''} for {city}",
+                     "\n".join(f"• {r['directory']}: {r.get('note') or 'details do not match your Google profile'}" for r in wrong[:15])
+                     + "\n\nFix them first: wrong details send customers to the wrong place.", "#/listings")
+    elif not old:
+        notify.alert(uid, "listings", f"First listings scan for {city}: found on {new['found']} of {new['checked']} directories",
+                     f"Correct: {new['correct']} · check: {new['unverified']} · missing: {new['missing']}", "#/listings", email=False)
+    elif found_new:
+        notify.alert(uid, "listings", f"{len(found_new)} new listing{'s' if len(found_new) > 1 else ''} found for {city}",
+                     "\n".join(f"• {r['directory']}" for r in found_new[:15]), "#/listings", email=False)
+    google.set_setting(f"listings_auto_last_{uid}", str(time.time()))
+    return {"office": city, "found": new["found"], "wrong": len(wrong), "checked": new["checked"]}
+
+
+def auto_tick(now: float) -> dict | None:
+    """Called by the scheduler: scan at most one office."""
+    from . import google
+    nxt = auto_due(now)
+    if not nxt:
+        return None
+    google.set_setting("listings_auto_tick", str(now))
+    return auto_scan(*nxt)
+
+
 def save_account(uid: int, directory: str, d: dict) -> None:
     """Which login runs this directory and whether it's verified. Never a password."""
     ensure()
