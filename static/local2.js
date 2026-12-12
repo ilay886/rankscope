@@ -548,9 +548,16 @@ const autoCard = (a) => {
         <select id="obDaily">${Array.from({ length: a.max }, (_, i) => i + 1).map((n) => `<option ${n === a.daily ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         <button class="btn secondary small" id="obRun" ${a.problem ? "disabled" : ""} title="Each connected account sends its next one right now">Send next now</button>
         <button class="btn small ${a.on ? "secondary" : ""}" id="obToggle" ${a.problem && !a.on ? "disabled" : ""}>${a.on ? "Turn off" : "Turn on"}</button></div>` : ""}</div>
-    <p class="muted" style="font-size:13px;margin:6px 0 0">Sends from ${a.accounts.length ? a.accounts.map((x) => `<b>${esc(x.email)}</b>${x.error ? " (login rejected)" : ""}`).join(", ") : "your Gmail"}${a.accounts.length > 1 ? ", taking turns" : ""}: one email an hour from each account on weekdays 8am–5pm (Eastern), up to ${a.daily} a day per account, so it looks like you sending them one by one. <a href="#/settings">Add more Gmail accounts</a>.
+    <p class="muted" style="font-size:13px;margin:6px 0 0">Sends from the Gmail accounts below${a.accounts.length > 1 ? ", taking turns" : ""}: one email an hour from each account on weekdays 8am–5pm (Eastern), up to ${a.daily} a day per account, so it looks like you sending them one by one.
       If there's no answer after 5 days it sends one short follow-up in the same thread. A reply or a bounce stops it for that target, and you get an alert.</p>
-    ${a.problem ? `<div class="card vol-note" style="margin-top:10px">⚠ ${esc(a.problem)} <a href="#/settings">Open Settings</a></div>` : ""}
+    ${a.problem ? `<div class="card vol-note" style="margin-top:10px">⚠ ${esc(a.problem)}</div>` : ""}
+    ${a.owner ? `<div style="margin-top:12px;border-top:1px solid var(--line,#eef0f3);padding-top:10px"><h3 style="margin:0 0 2px;font-size:14px">Sending accounts</h3>
+      <p class="muted" style="margin:0 0 6px;font-size:12px">Only for outreach: your alerts and reports email in Settings is separate. Each account needs its own <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App Password</a>, made while signed in to that account (2-Step Verification must be on).</p>
+      ${a.accounts.map((x) => `<div style="display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line,#eef0f3);font-size:13px">
+        <span style="flex:1">✉ <b>${esc(x.email)}</b> ${x.error ? `<span class="chip error">${esc(x.error)}</span>` : ""}</span><span class="muted">${x.sent_today} sent today</span>
+        <button type="button" class="btn secondary small" data-gmrm="${esc(x.email)}">Remove</button></div>`).join("") || '<p class="muted" style="font-size:13px;margin:4px 0">No sending account yet.</p>'}
+      ${a.accounts.length < a.max_accounts ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><input type="text" id="gmE" placeholder="you@gmail.com" style="flex:1;min-width:170px" autocomplete="off">
+        <input type="password" id="gmP" placeholder="its 16-letter App Password" style="flex:1;min-width:170px" autocomplete="new-password"><button type="button" class="btn small" id="gmAdd">+ Add account</button></div>` : ""}</div>` : ""}
     <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:10px"><span><b>${a.queued}</b> ready to send</span><span><b>${a.followups_due}</b> follow-ups due</span>
       <span><b>${a.sent_today}</b> of ${a.capacity} sent in the last 24h</span><span class="muted">${a.last_run ? "Last run " + ago(a.last_run) : "Hasn't run yet"}${a.on && !a.in_hours ? " · waiting for sending hours" : ""}</span></div>
     ${warn.length ? `<div class="muted" style="font-size:12px;margin-top:6px">Not included: ${esc(warn.join("; "))}.</div>` : ""}
@@ -599,6 +606,16 @@ views.outreach = async () => {
       setAuto(!au.on);
     };
     $("#obDaily").onchange = () => { if (au.on) setAuto(true); };
+    view.querySelectorAll("[data-gmrm]").forEach((b) => (b.onclick = async () => {
+      if (!confirm(`Stop sending outreach from ${b.dataset.gmrm}?`)) return;
+      try { await api(`/api/email/accounts?${qs({ email: b.dataset.gmrm })}`, { method: "DELETE" }); toast("Removed."); views.outreach(); } catch (e) { toast(e.message, true); }
+    }));
+    const add = $("#gmAdd");
+    if (add) add.onclick = async () => {
+      add.disabled = true; add.textContent = "Checking with Gmail…";
+      try { await api("/api/email/accounts", { method: "POST", body: { email: $("#gmE").value, password: $("#gmP").value } }); toast("Connected."); views.outreach(); }
+      catch (e) { toast(e.message, true); add.disabled = false; add.textContent = "+ Add account"; }
+    };
     $("#obRun").onclick = async () => {
       $("#obRun").disabled = true; $("#obRun").textContent = "Sending…";
       try { const r = await api("/api/outreach/auto/run", { method: "POST" }); const done = [...r.sent.map((n) => "sent to " + n), ...r.followup.map((n) => "follow-up to " + n)]; toast(done.length ? done.join(", ").replace(/^./, (c) => c.toUpperCase()) + "." : r.skipped || "Nothing sent.", !done.length); views.outreach(); }

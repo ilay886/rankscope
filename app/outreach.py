@@ -161,7 +161,7 @@ def check(uid: int, oid: int) -> dict:
 
 
 # ---------- Auto-send: the owner's list goes out by itself from the owner's Gmail accounts ----------
-# Every connected Gmail account (the main one in Settings → Email alerts plus any extra ones added below it) sends at
+# Every Gmail account added on the Outreach page (separate from the alerts/reports email in Settings) sends at
 # most one email per hourly run, weekdays 8am-5pm (US Eastern), up to the daily limit per account, so it looks like a
 # person sending them one by one. A follow-up goes out once after FOLLOWUP_DAYS of silence, from the same account and
 # threaded under the first email. Replies and bounces are picked up from each account's inbox and stop that target.
@@ -203,20 +203,20 @@ def _save_extras(rows: list[dict]) -> None:
 
 
 def accounts() -> list[dict]:
-    """All Gmail accounts that can send: the main one (Settings → Email alerts) first, then the extra ones."""
+    """The Gmail accounts outreach sends from, added on the Outreach page. Separate from the alerts/reports email in
+    Settings. "main" marks the first working one: it sends follow-ups for emails that were sent by hand or from an
+    account that was removed."""
     from . import secretbox
-    c = notify.smtp_config()
     out, seen = [], set()
-    if c["user"] and c["password"]:
-        out.append({"email": c["user"].strip(), "password": c["password"], "host": c["host"], "port": c["port"], "main": True,
-                    "error": None})
-        seen.add(c["user"].strip().lower())
     for a in _extras_raw():
         if a["email"].lower() in seen:
             continue
         seen.add(a["email"].lower())
         out.append({"email": a["email"], "password": secretbox.reveal(a.get("password") or ""), "host": "smtp.gmail.com", "port": 587,
                     "main": False, "error": a.get("error")})
+    first = next((a for a in out if not a["error"]), None)
+    if first:
+        first["main"] = True
     return out
 
 
@@ -231,18 +231,15 @@ def _login(email_: str, password: str) -> None:
 def add_account(email_: str, password: str) -> list[dict]:
     """Add (or update the password of) an extra Gmail account, after checking Gmail accepts the login."""
     from . import secretbox
-    email_ = (email_ or "").strip()
+    email_ = (email_ or "").strip().lower()
     password = (password or "").replace(" ", "").strip()
     if not EMAIL_RE.match(email_):
         raise ValueError("Enter a full email address, like name@gmail.com.")
     if len(password) < 8:
         raise ValueError("Paste the 16-letter App Password from myaccount.google.com/apppasswords.")
     rows = [a for a in _extras_raw() if a["email"].lower() != email_.lower()]
-    main = notify.smtp_config()["user"].strip().lower()
-    if email_.lower() == main:
-        raise ValueError(f"{email_} is already your main account (the one above).")
     if len(rows) >= MAX_ACCOUNTS:
-        raise ValueError(f"Up to {MAX_ACCOUNTS} extra accounts.")
+        raise ValueError(f"Up to {MAX_ACCOUNTS} sending accounts.")
     try:
         _login(email_, password)
     except Exception as e:  # noqa: BLE001
@@ -250,8 +247,14 @@ def add_account(email_: str, password: str) -> list[dict]:
         if "Username and Password not accepted" in msg or "535" in msg:
             raise ValueError(f"Gmail rejected the login for {email_}. Use a 16-letter App Password for that account, not its normal password.") from e
         raise ValueError(f"Couldn't sign in to {email_}: {msg[:150]}") from e
-    rows.append({"email": email_, "password": secretbox.protect(password), "added": time.time(), "error": None})
-    _save_extras(rows)
+    new = {"email": email_, "password": secretbox.protect(password), "added": time.time(), "error": None}
+    old = _extras_raw()
+    at = next((i for i, a in enumerate(old) if a["email"].lower() == email_), None)
+    if at is None:
+        old.append(new)
+    else:
+        old[at] = new  # new password for an account already listed: keep its place
+    _save_extras(old)
     return list_accounts()
 
 
@@ -277,9 +280,9 @@ def list_accounts() -> list[dict]:
 def _problem() -> str | None:
     """Why auto-send can't run right now, or None."""
     if not accounts():
-        return "Connect a Gmail account in Settings → Email alerts (Gmail address + 16-letter App Password)."
+        return "Add a Gmail account to send from (below)."
     if not [a for a in accounts() if not a["error"]]:
-        return "Gmail rejected the login of every connected account. Re-add them in Settings → Email alerts."
+        return "Gmail rejected the login of every sending account. Remove and add them again below."
     return None
 
 
@@ -333,7 +336,7 @@ def auto_status(uid: int) -> dict:
     return {"on": s["on"] and s["uid"] == uid, "daily": s["daily"], "accounts": acc, "problem": _problem(),
             "sent_today": sent_today(uid), "capacity": s["daily"] * len([a for a in acc if not a["error"]]),
             "queued": len(_sendable(uid)), "followups_due": len(_followups(uid)),
-            "last_run": s["last_run"] or None, "in_hours": in_hours(), "max": DAILY_MAX,
+            "last_run": s["last_run"] or None, "in_hours": in_hours(), "max": DAILY_MAX, "max_accounts": MAX_ACCOUNTS,
             "no_email": db.query_one("SELECT COUNT(*) n FROM outreach WHERE user_id=? AND status IN ('todo','drafted') "
                                      "AND COALESCE(contact_kind,'')<>'email'", (uid,))["n"],
             "no_draft": db.query_one("SELECT COUNT(*) n FROM outreach WHERE user_id=? AND status IN ('todo','drafted') AND contact_kind='email' "
@@ -468,14 +471,14 @@ def auto_step(uid: int, force: bool = False) -> dict:
             msg = str(e)[:200]
             res["errors"].append(f"{acct['email']}: {msg}")
             if "Username and Password not accepted" in msg or "535" in msg:
-                if acct["main"]:
+                _mark_account(acct["email"], "Gmail rejected the login")
+                if _problem():
                     google.set_setting("outreach_auto", "")
                     notify.alert(uid, "links", "Auto outreach paused: Gmail rejected the login",
-                                 f"Re-enter the App Password for {acct['email']} in Settings → Email alerts, then turn auto-send back on.", "#/outreach")
+                                 f"No sending account works now. Remove {acct['email']} on the Outreach page and add it again with a new App Password.", "#/outreach")
                 else:
-                    _mark_account(acct["email"], "Gmail rejected the login")
                     notify.alert(uid, "links", f"Outreach stopped sending from {acct['email']}",
-                                 "Gmail rejected its App Password. Remove it and add it again in Settings → Email alerts.", "#/settings")
+                                 "Gmail rejected its App Password. The other accounts keep sending. Remove it and add it again on the Outreach page.", "#/outreach")
     if not (res["sent"] or res["followup"]):
         res["skipped"] = ("Gmail didn't send it: " + res["errors"][0]) if res["errors"] else "Nothing ready to send."
     return res
