@@ -357,14 +357,50 @@ function drawAreaBtn() {
   const wait = setInterval(() => { if (typeof STATUS !== "undefined" && STATUS && $("#locSelect").value) { clearInterval(wait); drawAreaBtn(); } }, 200);
 })();
 
-// ---------- sidebar groups: remember open/closed, always open the group of the current page ----------
-(function navGroups() {
-  const saved = store.get("navGroups", {});
-  document.querySelectorAll(".nav-group").forEach((g) => {
-    if (g.dataset.g in saved) g.open = saved[g.dataset.g];
-    g.addEventListener("toggle", () => { const s = store.get("navGroups", {}); s[g.dataset.g] = g.open; store.set("navGroups", s); });
-  });
-  const openActive = () => { const a = document.querySelector("nav a.active"); const g = a && a.closest(".nav-group"); if (g && !g.open) g.open = true; };
-  window.addEventListener("hashchange", () => setTimeout(openActive, 0));
-  setTimeout(openActive, 300);
+// ---------- sidebar: icon rail of sections; the panel shows the chosen section's tools ----------
+(function navSections() {
+  const rail = document.getElementById("rail");
+  if (!rail) return;
+  const show = (sec, remember) => {
+    document.querySelectorAll(".nav-sec").forEach((s) => s.classList.toggle("on", s.dataset.sec === sec));
+    rail.querySelectorAll("button[data-sec]").forEach((b) => b.classList.toggle("on", b.dataset.sec === sec));
+    if (remember) store.set("navSec", sec);
+  };
+  rail.querySelectorAll("button[data-sec]").forEach((b) => (b.onclick = () => show(b.dataset.sec, true)));
+  // Project tools (AI visibility, Link Building, Reports…) open in the last project you looked at.
+  let proj = null;
+  const projLinks = () => {
+    const p = proj;
+    document.querySelectorAll(".proj-link").forEach((a) => {
+      a.href = p ? `#/project?id=${p.id}&tab=${a.dataset.ptab}${a.dataset.psub ? "&sub=" + a.dataset.psub : ""}` : "#/projects";
+      a.title = p ? "" : "Create a project first";
+    });
+    document.querySelectorAll(".proj-name").forEach((s) => (s.textContent = p ? "· " + p.name : ""));
+  };
+  const loadProj = async () => {
+    try {
+      const r = await api("/api/projects"), last = store.get("lastProject", null);
+      proj = r.items.find((p) => String(p.id) === String(last)) || r.items[0] || null;
+    } catch { proj = null; }
+    projLinks();
+  };
+  const sync = () => {
+    const hp = hashParams(), name = (location.hash.match(/^#\/(\w+)/) || [, "home"])[1];
+    if (name === "project" && hp.id) {
+      store.set("lastProject", hp.id);
+      if (!proj || String(proj.id) !== String(hp.id)) loadProj();
+    }
+    document.querySelectorAll(".proj-link").forEach((a) => a.classList.toggle("active", name === "project" && String(proj && proj.id) === String(hp.id) &&
+      (hp.tab || "overview") === a.dataset.ptab && (!a.dataset.psub || (hp.sub || "visibility") === a.dataset.psub)));
+    const projActive = document.querySelector(".proj-link.active");
+    if (projActive) document.querySelectorAll('nav a[data-view="projects"]').forEach((a) => a.classList.remove("active"));
+    const rs = rail.querySelector("a.rail-set"); if (rs) rs.classList.toggle("active", name === "settings");
+    const cur = document.querySelector(".nav-sec.on");
+    if (cur && cur.querySelector("a.active")) return;  // the open section already shows this page
+    const a = projActive || document.querySelector("nav a.active");
+    show(a ? a.closest(".nav-sec").dataset.sec : store.get("navSec", "home"), false);
+  };
+  show(store.get("navSec", "home"), false);
+  window.addEventListener("hashchange", () => { if (!proj) loadProj().then(sync); else setTimeout(sync, 0); });
+  setTimeout(() => { loadProj().then(sync); }, 600);
 })();
