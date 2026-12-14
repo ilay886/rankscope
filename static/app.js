@@ -1821,7 +1821,7 @@ views.settings = async () => {
 
 
 // ================= Projects, alerts, monitor, index, speed, content =================
-const ALERT_ICON = { rank_drop: "📉", rank_gain: "📈", monitor: "👁", audit: "🩺", index: "🗂", report: "📄", autopilot: "🤖", ai_visibility: "💬", links: "🔗" };
+const ALERT_ICON = { rank_drop: "📉", rank_gain: "📈", monitor: "👁", audit: "🩺", index: "🗂", report: "📄", autopilot: "🤖", ai_visibility: "💬", links: "🔗", data: "📦" };
 async function refreshBell() {
   try {
     const s = await api("/api/alerts");
@@ -1921,7 +1921,7 @@ views.projects = async (p = {}) => {
       <a class="btn secondary small" href="#/project?id=${x.id}">Open</a></div>`).join("") : `<div class="empty">No projects yet — create one on the right.</div>`;
 };
 
-const PROJECT_TABS = [["overview", "Dashboard"], ["plan", "✨ Action Plan"], ["autopilot", "🤖 Autopilot"], ["aivis", "💬 AI Search & GEO"], ["links", "🔗 Link Building"], ["rankings", "Rankings"], ["reports", "Reports"], ["settings", "Settings"]];
+const PROJECT_TABS = [["overview", "Dashboard"], ["plan", "✨ Action Plan"], ["autopilot", "🤖 Autopilot"], ["aivis", "💬 AI Search & GEO"], ["links", "🔗 Link Building"], ["rankings", "Rankings"], ["data", "📦 Site data"], ["reports", "Reports"], ["settings", "Settings"]];
 views.project = async (p) => {
   const id = Number(p.id), tab = p.tab || "overview";
   let pr;
@@ -1940,6 +1940,7 @@ views.project = async (p) => {
   if (tab === "rankings") return projectRankings(pr, el);
   if (tab === "settings") return projectSettings(pr, el);
   if (tab === "reports") return projectReports(pr, el);
+  if (tab === "data") return projectData(pr, el);
   return projectOverview(pr, el);
 };
 

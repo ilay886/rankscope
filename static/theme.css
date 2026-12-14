@@ -180,3 +180,6 @@ td.kw { min-width: 190px; }
 
 /* saved-results age note (top of a page whose paid data came from RankScope's saved copy) */
 .saved-note{font-size:12px;color:#6b7280;background:#f6f7fb;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;margin:0 0 12px}
+
+/* saved site data: change lists side by side */
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}

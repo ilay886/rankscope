@@ -77,6 +77,16 @@ def run_due() -> None:
             health.run(p)
         except Exception as e:  # noqa: BLE001
             print(f"[health] {p['domain']}: {e}")
+    from . import projdata
+
+    def _data(pid):
+        try:
+            projdata.refresh(pid)
+        except Exception as e:  # noqa: BLE001
+            print(f"[site data] project {pid}: {e}")
+    for p in projdata.due(now)[:1]:  # one project per run (every 10 minutes), so the DataForSEO cost is spread out
+        if not projdata.running(p["id"]):
+            threading.Thread(target=_data, args=(p["id"],), daemon=True).start()
     for p in health.due(now)[:4]:  # each runs in the background (audit + indexing take a while); two at a time
         health.mark_started(p)
         threading.Thread(target=_health, args=(p,), daemon=True).start()

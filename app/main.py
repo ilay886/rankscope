@@ -16,7 +16,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, aigap, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, rank, report, secretbox, tech
+from . import ai, aibooster, aigap, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -3155,6 +3155,40 @@ def autopilot_mode(pid: int, body: ModeIn, user=User):
         raise HTTPException(400, "Unknown mode")
     db.execute("UPDATE projects SET autopilot=? WHERE id=?", (body.mode, pid))
     return {"ok": True}
+
+
+# ---- saved site data (refreshed every 2 weeks by default) ----------------------------------
+
+class DataEveryIn(BaseModel):
+    every: int = Field(ge=0, le=90)
+
+
+@app.get("/api/projects/{pid}/data")
+def project_data_get(pid: int, user=User):
+    p = _own("projects", pid, user)
+    return {**projdata.state(p), "kinds": projdata.latest(pid), "changes": projdata.changes(pid), "trend": projdata.trend(pid)}
+
+
+@app.post("/api/projects/{pid}/data/every")
+def project_data_every(pid: int, body: DataEveryIn, user=User):
+    _own("projects", pid, user)
+    db.execute("UPDATE projects SET data_every=? WHERE id=?", (body.every, pid))
+    return projdata.state(db.query_one("SELECT * FROM projects WHERE id=?", (pid,)))
+
+
+@app.post("/api/projects/{pid}/data/refresh")
+async def project_data_refresh(pid: int, user=User):
+    p = _own("projects", pid, user)
+    if not dfs.ready():
+        raise HTTPException(400, "Saved site data comes from DataForSEO. Connect it in Settings first.")
+    if projdata.running(pid):
+        raise HTTPException(409, "An update is already running.")
+    if p.get("data_last") and time.time() - p["data_last"] < projdata.MIN_MANUAL_GAP:
+        raise HTTPException(429, "Updated less than an hour ago. Try again later.")
+    r = await _run(projdata.refresh, pid, False)
+    if not r["saved"]:
+        raise HTTPException(400, r["errors"][0] if r["errors"] else "Nothing could be updated.")
+    return r
 
 
 def _ai_answers_state(pid: int, user: dict) -> dict:
