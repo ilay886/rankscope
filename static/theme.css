@@ -203,3 +203,26 @@ td.kw { min-width: 190px; }
 .ms-dot{width:8px;height:8px;border-radius:50%;background:#c3c9d4;flex:none}
 .ms-dot.upgrade{background:var(--bad)}.ms-dot.fixes{background:#d97706}.ms-dot.good{background:var(--good)}
 @media (max-width:700px){.ms-row{flex-direction:column;gap:10px}.ms-act{justify-content:flex-start}}
+/* website report: the editable 2-week document */
+.sr-bar{align-items:center;margin-bottom:16px}
+.sr-auto{display:inline-flex;gap:6px;align-items:center;font-size:13px;margin-left:8px}
+.sr-auto input{width:auto;flex:none;margin:0}
+.sr-layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:16px;align-items:start}
+.sr-tools{position:sticky;top:60px;z-index:2;background:#fff;padding:8px 0;border-bottom:1px solid var(--line-2);align-items:center}
+.sr-doc{font-size:15px;line-height:1.6;padding:8px 4px 40px}
+.sr-doc h2{border-bottom:2px solid var(--line);padding-bottom:4px;margin-top:30px}
+.sr-doc h3{margin-top:24px}
+.sr-doc ul{padding-left:22px;margin:0 0 14px}
+.sr-doc li{margin:5px 0}
+.sr-doc li.todo{list-style:none;margin-left:-22px;padding-left:24px;text-indent:-24px;cursor:text}
+.sr-doc li.done{color:var(--ink-3)}
+.sr-doc code{font-size:12.5px;background:var(--line-2);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+.sr-doc table{width:100%;border-collapse:collapse;font-size:13.5px;display:table}
+.sr-doc th,.sr-doc td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:7px 10px 7px 0;overflow-wrap:anywhere}
+.sr-side{position:sticky;top:70px;max-height:calc(100vh - 90px);overflow:auto}
+.sr-idea{padding:10px 0;border-top:1px solid var(--line-2);font-size:14px}
+.sr-idea .btn{margin-top:6px}
+@media (max-width:1100px){.sr-layout{grid-template-columns:1fr}.sr-side{position:static;max-height:none}}
+@media (max-width:700px){.sr-tools{position:static}.sr-doc table,.sr-doc tbody,.sr-doc tr,.sr-doc td{display:block}.sr-doc thead{display:none}.sr-doc tr{border-bottom:1px solid var(--line);padding:8px 0}.sr-doc td{border:0;padding:1px 0}
+  .sr-doc td:nth-child(1){font-weight:600}.sr-doc td:nth-child(3)::before{content:"Health: "}.sr-doc td:nth-child(4)::before{content:"Google clicks: "}.sr-doc td:nth-child(5)::before{content:"Start with: "}}
+@media print{.sr-top,.sr-bar,.sr-side{display:none!important}.sr-layout{display:block}.sr-paper{border:0;padding:0;break-inside:auto}.sr-doc{font-size:11pt}.sr-doc h2,.sr-doc h3{break-after:avoid}.sr-doc li,.sr-doc tr{break-inside:avoid}}

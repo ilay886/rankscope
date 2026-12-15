@@ -44,11 +44,17 @@ def ensure() -> None:
 
 
 def due(now: float) -> list[dict]:
-    if not dfs.ready():
+    if not dfs.ready() or dfs.month_spend() >= dfs.limit():  # out of budget: wait, don't use up each project's turn
         return []
     ensure()
     return [p for p in db.query("SELECT * FROM projects WHERE data_every > 0 ORDER BY COALESCE(data_last, 0)")
-            if not p.get("data_last") or now - p["data_last"] >= p["data_every"] * DAY]
+            if not p.get("data_last") or now - p["data_last"] >= p["data_every"] * DAY or _cut_off(p["id"])]
+
+
+def _cut_off(pid: int) -> bool:
+    """The last update stopped because the monthly limit was reached: finish it once there is budget again."""
+    r = db.query_one("SELECT error FROM project_data WHERE project_id=? ORDER BY id DESC LIMIT 1", (pid,))
+    return bool(r and "monthly limit" in (r["error"] or ""))
 
 
 def running(pid: int) -> bool:

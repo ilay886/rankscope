@@ -1,5 +1,6 @@
 """Index Checker (Google URL Inspection API) and Page Speed (Google PageSpeed Insights). Both free."""
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,7 +33,8 @@ def site_urls(uid: int, site: str, limit: int) -> list[str]:
     urls = [p["url"] for p in freeweb.sitemap_urls(domain)]
     if len(urls) < limit:
         try:
-            urls += [p["page"] for p in google.gsc_report(uid, site, 90)["pages"]]
+            # Search Console lists the same page again for every ad code (?gclid=…) and #section: count each page once
+            urls += [re.split(r"[?#]", p["page"])[0] for p in google.gsc_report(uid, site, 90)["pages"]]
         except google.GoogleError:
             pass
     if not urls:

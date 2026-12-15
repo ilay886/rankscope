@@ -62,6 +62,8 @@ SITE_ISSUES = {
 WEIGHT = {"error": 1.0, "warning": 0.35, "notice": 0.0}
 SKIP_EXT = re.compile(r"\.(jpg|jpeg|png|gif|webp|svg|ico|pdf|zip|rar|gz|mp4|mp3|avi|mov|css|js|json|xml|woff2?|ttf|eot|docx?|xlsx?|pptx?)$", re.I)
 
+CDN_PATH = "/cdn-cgi/"  # Cloudflare's own addresses (hidden email links etc.), not pages of the site
+
 _running: dict[int, asyncio.Task] = {}
 
 
@@ -111,7 +113,7 @@ def _analyse(url: str, resp: httpx.Response, elapsed: float) -> dict:
     links = []
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
-        if href.lower().startswith(("mailto:", "tel:", "javascript:", "#", "data:")):
+        if href.lower().startswith(("mailto:", "tel:", "javascript:", "#", "data:")) or CDN_PATH in href:
             continue
         try:
             links.append(_normalise(urljoin(str(resp.url), href)))
@@ -366,6 +368,41 @@ def start_audit(url: str, max_pages: int, user_id: int | None = None) -> int:
     )
     _running[audit_id] = asyncio.get_event_loop().create_task(run_audit(audit_id, url, max_pages))
     return audit_id
+
+
+def repair_cdn() -> int:
+    """Audits saved before CDN_PATH was skipped counted Cloudflare's hidden email link as a broken page on every page
+    that shows an email address. Take it out of the saved results and work the score out again."""
+    n = 0
+    for a in db.query("SELECT DISTINCT audit_id id FROM audit_pages WHERE url LIKE '%/cdn-cgi/%'"):
+        row = db.query_one("SELECT summary FROM audits WHERE id=? AND status='done'", (a["id"],))
+        if not row or not row["summary"]:
+            continue
+        pages, changed = [], []
+        for r in db.query("SELECT id, data FROM audit_pages WHERE audit_id=? AND url NOT LIKE '%/cdn-cgi/%'", (a["id"],)):
+            p = json.loads(r["data"])
+            bad = p.get("broken_links") or []
+            left = [b for b in bad if CDN_PATH not in b]
+            if len(left) != len(bad):
+                p["broken_links"] = left
+                if not left:
+                    p["issues"] = [i for i in p["issues"] if i != "broken_internal_link"]
+                changed.append((json.dumps(p), r["id"]))
+            pages.append(p)
+        site_issues = [i["id"] for i in json.loads(row["summary"]).get("issues", []) if i["id"] in SITE_ISSUES]
+        s = summarise(pages, site_issues)
+        with db.tx() as c:
+            c.executemany("UPDATE audit_pages SET data=? WHERE id=?", changed)
+            c.execute("DELETE FROM audit_pages WHERE audit_id=? AND url LIKE '%/cdn-cgi/%'", (a["id"],))
+            c.execute("UPDATE audits SET health_score=?, summary=?, pages_crawled=? WHERE id=?", (s["health_score"], json.dumps(s), len(pages), a["id"]))
+            for p in c.execute("SELECT id, health_data FROM projects WHERE health_data LIKE ?", (f'%"audit_id": {a["id"]}%',)).fetchall():
+                d = json.loads(p["health_data"])
+                for snap in [d.get("last") or {}, *(d.get("history") or [])]:
+                    if snap.get("audit_id") == a["id"]:
+                        snap.update(health=s["health_score"], audit_errors=s["errors"])
+                c.execute("UPDATE projects SET health_data=? WHERE id=?", (json.dumps(d), p["id"]))
+        n += 1
+    return n
 
 
 def mark_interrupted() -> None:

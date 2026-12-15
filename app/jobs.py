@@ -87,6 +87,9 @@ def run_due() -> None:
     for p in projdata.due(now)[:1]:  # one project per run (every 10 minutes), so the DataForSEO cost is spread out
         if not projdata.running(p["id"]):
             threading.Thread(target=_data, args=(p["id"],), daemon=True).start()
+    from . import sitereport
+    for uid in sitereport.due(now)[:1]:  # every 2 weeks: one editable report with the fixes and new pages for all your sites
+        sitereport.start(uid)
     for p in health.due(now)[:4]:  # each runs in the background (audit + indexing take a while); two at a time
         health.mark_started(p)
         threading.Thread(target=_health, args=(p,), daemon=True).start()

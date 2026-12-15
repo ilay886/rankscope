@@ -5,6 +5,7 @@ a report page costs nothing. A site with no saved check says so instead of getti
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import urlparse
 
 from . import db, health, mydomains, projdata
@@ -59,6 +60,7 @@ def board(uid: int) -> list[dict]:
                               "AND health_score IS NOT NULL ORDER BY id DESC", (uid,)), "start_url")
     speeds = _latest([r for r in db.query("SELECT id, url, created FROM speed_tests WHERE user_id=? AND strategy='mobile' ORDER BY id DESC", (uid,))
                       if _root(r["url"])], "url")
+    checks = _latest(db.query("SELECT id, site FROM index_checks WHERE user_id=? AND status='done' ORDER BY id DESC", (uid,)), "site")
     projects: dict[str, dict] = {}
     for p in health.overview(uid):
         projects.setdefault(mydomains._clean(p["domain"]), p)
@@ -80,6 +82,12 @@ def board(uid: int) -> list[dict]:
             if perf is not None:
                 m["speed"] = perf
                 seen.append(sp["created"])
+        ix = checks.get(d)
+        if ix:  # each page once: older checks also listed addresses with ad codes (?gclid=…) and #sections
+            res = [r for r in json.loads(db.query_one("SELECT results FROM index_checks WHERE id=?", (ix["id"],))["results"] or "[]")
+                   if not re.search(r"[?#]", r.get("url") or "")]
+            if res:
+                m["indexed"], m["checked"] = sum(1 for r in res if r.get("verdict") == "PASS"), len(res)
         if p:
             new, old = projdata._two(p["id"], "overview")
             if new:

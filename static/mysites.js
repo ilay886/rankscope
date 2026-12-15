@@ -65,7 +65,15 @@ async function msMount(name, p, ran) {
   let sites;
   for (;;) {
     try { [sites] = await Promise.all([mySites(), name === "estimate" ? ran : null]); break; }
-    catch (e) { if (e.message !== "__stale__" || seq !== navSeq) return; }  // load started on the page before: ask again; other errors: the report works without the list
+    catch (e) {
+      if (seq !== navSeq) return;
+      if (e.message === "__stale__") continue;  // load started on the page before: ask again
+      const at = view.querySelector(".searchbar") || view.querySelector(".se-head");
+      if (!at || e.message === "Please log in") return;
+      at.insertAdjacentHTML("afterend", `<div class="card ms-fail">Your sites didn't load. <button class="link-btn" id="msRetry">Try again</button></div>`);
+      $("#msRetry").onclick = () => { view.querySelector(".ms-fail").remove(); msMount(name, p, ran); };
+      return;
+    }
   }
   if (seq !== navSeq || !sites.length) return;
   const link = MS_VIEWS[name];

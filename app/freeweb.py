@@ -139,7 +139,9 @@ def sitemap_urls(domain: str, limit: int = 20000) -> list[dict]:
         if r is not None and r.status_code == 200:
             candidates += re.findall(r"(?im)^\s*sitemap:\s*(\S+)", r.text)
         candidates += [base + "/sitemap.xml", base + "/sitemap_index.xml", base + "/wp-sitemap.xml"]
-        seen, out, queue = set(), [], list(dict.fromkeys(candidates))
+        rel = {c for c in candidates if not c.lower().startswith("http")}  # sitemaps reached through (or written with) short addresses
+        rel = {urljoin(base + "/", c) for c in rel}
+        seen, out, queue = set(), [], list(dict.fromkeys(urljoin(base + "/", c) for c in candidates))
         while queue and len(out) < limit and len(seen) < 60:
             sm = queue.pop(0)
             if sm in seen:
@@ -150,17 +152,24 @@ def sitemap_urls(domain: str, limit: int = 20000) -> list[dict]:
                 continue
             soup = BeautifulSoup(r.content, "xml") if _has_xml_parser() else BeautifulSoup(r.text, _PARSER)
             if soup.find("sitemapindex"):
-                queue += [loc.get_text(strip=True) for loc in soup.find_all("loc")]
+                for loc in soup.find_all("loc"):
+                    u = loc.get_text(strip=True)
+                    full = urljoin(sm, u)
+                    if sm in rel or not u.lower().startswith("http"):
+                        rel.add(full)
+                    queue.append(full)
                 continue
             for u in soup.find_all("url"):
                 loc = u.find("loc")
                 if loc:
                     lm = u.find("lastmod")
-                    out.append({"url": loc.get_text(strip=True), "lastmod": (lm.get_text(strip=True)[:10] if lm else None)})
+                    u = loc.get_text(strip=True)
+                    out.append({"url": urljoin(sm, u), "lastmod": (lm.get_text(strip=True)[:10] if lm else None),
+                                **({"short": True} if sm in rel or not u.lower().startswith("http") else {})})
             if out and len(seen) >= 1 and not queue:
                 break
         return out[:limit]
-    return _cached(f"sm|{domain}", 24, fetch)
+    return _cached(f"sm2|{domain}", 24, fetch)
 
 
 def _has_xml_parser() -> bool:

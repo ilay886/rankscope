@@ -16,7 +16,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, tech
+from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -56,6 +56,7 @@ async def lifespan(_app: FastAPI):
         db.compact()
         print(f"[secrets] encrypted {n} saved key(s)/password(s); the key is in {secretbox.key_path()}")
     audit.mark_interrupted()
+    audit.repair_cdn()
     jobs.set_loop(asyncio.get_running_loop())
     # Everything that sends email or posts on its own runs only where background jobs are on
     # (JOBS_ENABLED=false on a second copy or a test copy, so two copies never send twice).
@@ -1050,6 +1051,59 @@ async def project_find_competitors(body: KwRecIn, user=User):
 async def mysites_board(user=User):
     """The user's own sites with a saved-data verdict (needs upgrade / small fixes / good), for every domain report."""
     return {"items": await _run(mysites.board, user["id"])}
+
+
+# ---- website report: every 2 weeks, one editable document for all your sites ----------------
+
+class SiteReportIn(BaseModel):
+    title: str | None = Field(None, max_length=200)
+    html: str | None = Field(None, max_length=2_000_000)
+
+
+class OnIn(BaseModel):
+    on: bool
+
+
+@app.get("/api/site-reports")
+def site_reports(user=User):
+    return sitereport.listing(user["id"])
+
+
+@app.post("/api/site-reports/run")
+def site_report_run(user=User):
+    if not sitereport.start(user["id"]):
+        raise HTTPException(409, "A report is already being written.")
+    return {"ok": True}
+
+
+@app.post("/api/site-reports/auto")
+def site_report_auto(body: OnIn, user=User):
+    sitereport.set_on(user["id"], body.on)
+    return sitereport.listing(user["id"])
+
+
+@app.get("/api/site-reports/{rid}")
+def site_report_get(rid: int, user=User):
+    sitereport.ensure()
+    r = _own("site_reports", rid, user)
+    return {**r, "html": htmlclean.clean(r["html"]), "data": json.loads(r["data"])}
+
+
+@app.post("/api/site-reports/{rid}")
+def site_report_save(rid: int, body: SiteReportIn, user=User):
+    sitereport.ensure()
+    r = _own("site_reports", rid, user)
+    db.execute("UPDATE site_reports SET title=?, html=?, updated=? WHERE id=?",
+               ((body.title or "").strip() or r["title"], htmlclean.clean(body.html) if body.html is not None else r["html"], time.time(), rid))
+    return {"ok": True}
+
+
+@app.delete("/api/site-reports/{rid}")
+def site_report_delete(rid: int, user=User):
+    sitereport.ensure()
+    _own("site_reports", rid, user)
+    db.execute("DELETE FROM site_reports WHERE id=?", (rid,))
+    return {"ok": True}
 
 
 @app.get("/api/mydomains")
