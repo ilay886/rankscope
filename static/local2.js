@@ -217,7 +217,7 @@ async function requestsTab(b, el, p) {
     else await api(`/api/local/businesses/${b.id}/customers/${x.dataset.mark}/mark`, { method: "POST", body: { status: x.value } });
     requestsTab(b, el, p);
   }));
-  const link = b.review_link;
+  const link = "https://experts-crm.netlify.app/f.html?s=shmbnaobr&k=8604202e139d06023b8e3d04";
   if (window.qrcode && link) {
     const q = qrcode(0, "M"); q.addData(link); q.make();
     $("#qr2").innerHTML = q.createImgTag(5, 8);

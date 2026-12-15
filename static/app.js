@@ -736,7 +736,7 @@ async function reviewsTab(b, el, p) {
   el.querySelectorAll("[data-copy]").forEach((x) => (x.onclick = () => copyText(x.dataset.copy)));
   el.querySelectorAll("[data-copyfrom]").forEach((x) => (x.onclick = () => copyText($("#" + x.dataset.copyfrom).value)));
   if (window.qrcode) {
-    const q = qrcode(0, "M"); q.addData(r.review_link); q.make();
+    const q = qrcode(0, "M"); q.addData("https://experts-crm.netlify.app/f.html?s=shmbnaobr&k=8604202e139d06023b8e3d04"); q.make();
     $("#qr").innerHTML = q.createImgTag(5, 8);
     $("#qrdl").onclick = () => { const a = document.createElement("a"); a.href = q.createDataURL(10, 16); a.download = `${b.title}-review-qr.gif`; a.click(); };
   }
