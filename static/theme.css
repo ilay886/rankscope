@@ -183,3 +183,23 @@ td.kw { min-width: 190px; }
 
 /* saved site data: change lists side by side */
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+
+/* your sites on the domain reports */
+.ms-board,.ms-verdict{margin-bottom:16px}
+.ms-sum{margin:0 0 4px;font-size:13px}
+.ms-row{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}
+.ms-board .ms-row{padding:14px 0;border-top:1px solid var(--line-2)}
+.ms-main{min-width:0;flex:1}
+.ms-name{display:flex;gap:8px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}
+.ms-why{margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6}
+.ms-why .high::marker{color:var(--bad)}
+.ms-why .medium::marker{color:#d97706}
+.ms-none,.ms-when{margin:6px 0 0;font-size:13px}
+.ms-when{font-size:12px}
+.ms-act{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.ms-pick{display:flex;gap:6px;align-items:center;overflow-x:auto;margin:0 0 16px;padding-bottom:4px;font-size:13px;white-space:nowrap}
+.ms-pick a{display:inline-flex;gap:6px;align-items:center;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit}
+.ms-pick a.on{border-color:#b8400f;color:#b8400f;background:#fff1ea}
+.ms-dot{width:8px;height:8px;border-radius:50%;background:#c3c9d4;flex:none}
+.ms-dot.upgrade{background:var(--bad)}.ms-dot.fixes{background:#d97706}.ms-dot.good{background:var(--good)}
+@media (max-width:700px){.ms-row{flex-direction:column;gap:10px}.ms-act{justify-content:flex-start}}

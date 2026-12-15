@@ -16,7 +16,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, aigap, kwrec, mydomains, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, tech
+from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -1044,6 +1044,12 @@ async def project_find_competitors(body: KwRecIn, user=User):
         return {"items": await _run(lambda: kwrec.find_competitors(body.domain, body.location, body.language, 5, body.area.strip()))}
     except dfs.DFSError as e:
         raise HTTPException(400, str(e))
+
+
+@app.get("/api/mysites")
+async def mysites_board(user=User):
+    """The user's own sites with a saved-data verdict (needs upgrade / small fixes / good), for every domain report."""
+    return {"items": await _run(mysites.board, user["id"])}
 
 
 @app.get("/api/mydomains")
