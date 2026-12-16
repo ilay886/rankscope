@@ -1928,7 +1928,7 @@ views.project = async (p) => {
   let pr;
   try { pr = await api(`/api/projects/${id}?days=90`); } catch (e) { view.innerHTML = errorBox(e); return; }
   view.innerHTML = `<p><a href="#/projects">← All projects</a></p>
-    <div class="card-head"><div><h1>${esc(pr.name)} <a href="#/project?id=${pr.id}&tab=settings" style="font-size:14px;font-weight:500" title="Edit name, keywords, competitors and area">✏️ Edit</a></h1><p class="sub" style="margin:0">${esc(pr.domain)} · ${esc(pr.device)} · ${locName(pr.location_code)}${pr.competitors.length ? " · vs " + pr.competitors.map(esc).join(", ") : ""}</p></div>
+    <div class="card-head"><div><h1>${esc(pr.name)} <a href="#/project?id=${pr.id}&tab=settings" style="font-size:14px;font-weight:500" title="Edit name, keywords, competitors and area">✏️ Edit</a></h1><p class="sub" style="margin:0">${esc(pr.domain)} · ${pr.device === "mobile" ? "phone" : "desktop"} · ${pr.rank_area ? esc(pr.rank_area.split(",").slice(0, -1).join(", ")) : locName(pr.location_code)}${pr.competitors.length ? " · vs " + pr.competitors.map(esc).join(", ") : ""}</p></div>
       <button class="btn" id="chk" ${pr.checking ? "disabled" : ""}>${pr.checking ? "Checking…" : "Check rankings now"}</button></div>
     <div class="tabs section">${PROJECT_TABS.map(([k, l]) => `<a class="tab ${k === tab ? "active" : ""}" href="#/project?id=${id}&tab=${k}">${l}</a>`).join("")}</div><div id="pt"></div>`;
   $("#chk").onclick = async () => { await api(`/api/projects/${id}/check`, { method: "POST" }); toast("Checking rankings — results appear in a minute."); pollProject(id); views.project(p); };
@@ -2062,7 +2062,8 @@ function rankKeywords(pr, el) {
     { key: "keyword", label: "Keyword", csv: (k) => k.keyword + (k.tags.length ? " [" + k.tags.join("; ") + "]" : ""), render: (k) => kwLink(k.keyword) + (k.tags.length ? `<div style="margin-top:3px">${k.tags.map((t) => `<span class="chip tagchip">${esc(t)} <button class="link-btn" data-untag="${k.id}" data-tag="${esc(t)}" title="Remove tag">✕</button></span>`).join(" ")}</div>` : ""), cls: "kw" },
     { key: "volume", label: "Volume", num: true, render: (k) => (k.volume != null ? fmt(k.volume) : '<span class="muted">—</span>') },
     { key: "position", label: "You", num: true, render: (k) => (k.history.length ? `<span class="pos">${k.position ?? "—"}</span>` : '<span class="muted">pending</span>') },
-    { key: "change", label: "Δ day", num: true, render: (k) => (k.change ? `<span class="${k.change > 0 ? "up" : "down"}">${k.change > 0 ? "▲" : "▼"}${Math.abs(k.change)}</span>` : '<span class="muted">—</span>') },
+    ...(pr.keywords.some((k) => k.gsc) ? [{ key: "gsc", label: "Google avg. (28 days)", num: true, value: (k) => k.gsc?.position ?? null, csv: (k) => k.gsc?.position ?? "", render: (k) => (k.gsc ? `<b>${k.gsc.position}</b><div class="muted" style="font-size:11px">${num(k.gsc.impressions)} views</div>` : '<span class="muted">—</span>') }] : []),
+    { key: "change", label: "Δ last check", num: true, render: (k) => (k.change ? `<span class="${k.change > 0 ? "up" : "down"}">${k.change > 0 ? "▲" : "▼"}${Math.abs(k.change)}</span>` : '<span class="muted">—</span>') },
     { key: "week_change", label: "Δ week", num: true, render: (k) => (k.week_change ? `<span class="${k.week_change > 0 ? "up" : "down"}">${k.week_change > 0 ? "▲" : "▼"}${Math.abs(k.week_change)}</span>` : '<span class="muted">—</span>') },
     ...pr.competitors.map((c, i) => ({ key: "c" + i, label: c, num: true, value: (k) => k.competitors[c] ?? null, csv: (k) => k.competitors[c] ?? "", render: (k) => `<span class="pos" style="color:${(k.competitors[c] || 99) < (k.position || 99) ? "var(--bad)" : "inherit"}">${k.competitors[c] ?? "—"}</span>` })),
     ...(pr.keywords.some((k) => k.aio != null) ? [{ key: "pack", label: "Map pack", value: (k) => (k.pack ? 4 - k.pack : 0), csv: (k) => k.pack || "",
@@ -2160,7 +2161,8 @@ async function projectSettings(pr, el) {
       <label>Check rankings as someone in<span style="display:flex;gap:6px"><select id="sraK" style="width:auto"><option value="city">City</option><option value="zip">ZIP code</option><option value="county">County</option><option value="state">State</option><option value="country" ${pr.rank_area ? "" : "selected"}>Whole country</option></select>
         <input type="text" id="sra" list="sraL" value="${esc(pr.rank_area || "")}" autocomplete="off" style="flex:1" ${pr.rank_area ? "" : 'disabled placeholder="Whole country"'}></span>
         <datalist id="sraL"></datalist>
-        <span class="muted" style="font-size:12px;font-weight:400">Pick a city, county or state. Local searches like “roofer near me” differ by place, so set this to your main service area.</span></label>
+        <span class="muted" style="font-size:12px;font-weight:400">Pick a city, county or state. Local searches like “roofer near me” differ by place, so set this to your main service area. <a href="#/localsetup">Suggest one for me</a></span></label>
+      <label>Check rankings on<select id="sdv"><option value="mobile" ${pr.device === "mobile" ? "selected" : ""}>Phone</option><option value="desktop" ${pr.device === "mobile" ? "" : "selected"}>Desktop</option></select></label>
       <label>Page to audit weekly<input type="text" id="su" value="${esc(pr.site_url || "https://" + pr.domain + "/")}"></label>
       <label>Google Analytics property<select id="sga"><option value="">— none —</option></select></label>
       <label>Automatic site check (site health, Google indexing, mobile speed, Search Console traffic)<select id="she">${[[14, "Every 2 weeks"], [7, "Every week"], [30, "Every month"], [0, "Off"]].map(([v, l]) => `<option value="${v}" ${Number(pr.health_every ?? 14) === v ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -2188,7 +2190,7 @@ async function projectSettings(pr, el) {
       for (const k of gone) await api(`/api/projects/${pr.id}/keywords/${have.get(k)}`, { method: "DELETE" });
       const add = want.filter((k) => !have.has(k));
       if (add.length) await api(`/api/projects/${pr.id}/keywords`, { method: "POST", body: { keywords: add } });
-      await api(`/api/projects/${pr.id}/settings`, { method: "POST", body: { name: $("#sn").value, competitors: $("#sc").value.split(/\n|,/), site_url: $("#su").value, rank_area: $("#sraK").value === "country" ? "" : $("#sra").value, health_every: Number($("#she").value),
+      await api(`/api/projects/${pr.id}/settings`, { method: "POST", body: { name: $("#sn").value, competitors: $("#sc").value.split(/\n|,/), site_url: $("#su").value, rank_area: $("#sraK").value === "country" ? "" : $("#sra").value, device: $("#sdv").value, health_every: Number($("#she").value),
         ga_property: $("#sga").value, audit_weekly: $("#saw").checked, report_weekly: $("#srw").checked } });
       toast("Saved. New competitors get positions on the next check."); location.hash = `#/project?id=${pr.id}`;
     } catch (err) { toast(err.message, true); }

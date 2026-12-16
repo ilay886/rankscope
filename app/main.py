@@ -16,7 +16,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
+from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -1233,6 +1233,7 @@ class ProjectUpdateIn(BaseModel):
     report_weekly: bool | None = None
     site_url: str | None = None
     rank_area: str | None = None
+    device: str | None = Field(None, pattern="^(mobile|desktop)$")
     health_every: int | None = None
 
 
@@ -1255,6 +1256,8 @@ def update_project(pid: int, body: ProjectUpdateIn, user=User):
         db.execute("UPDATE projects SET site_url=? WHERE id=?", (body.site_url.strip() or None, pid))
     if body.rank_area is not None:
         db.execute("UPDATE projects SET rank_area=? WHERE id=?", (body.rank_area.strip() or None, pid))
+    if body.device is not None:
+        db.execute("UPDATE projects SET device=? WHERE id=?", (body.device, pid))
     return {"ok": True}
 
 
@@ -1268,6 +1271,40 @@ def get_project(pid: int, days: int = 90, user=User):
     if dfs.ready() and p["source"] == "web" and any(h["source"] == "google" for k in r["keywords"] for h in k["history"]):
         p["source"] = "google"  # the last check was a stand-in web search; the positions shown are the real Google ones
     return p
+
+
+class LocalSetupIn(BaseModel):
+    area: str = Field("", max_length=200)
+    device: str = Field("mobile", pattern="^(mobile|desktop)$")
+    keywords: list[str] = Field(default_factory=list, max_length=100)
+    replace: bool = False
+
+
+@app.get("/api/local-setup")
+async def local_setup(user=User):
+    """For every project: the town, device and real searches it should use. Changes nothing."""
+    if not dfs.ready():
+        raise HTTPException(400, "Local ranking checks need DataForSEO. Connect it in Settings first.")
+    return {"items": await _run(localsetup.board, user["id"])}
+
+
+@app.post("/api/projects/{pid}/local-setup")
+async def local_setup_apply(pid: int, body: LocalSetupIn, user=User):
+    p = _own("projects", pid, user)
+    if rank.is_checking(pid):
+        raise HTTPException(409, "A ranking check is running. Try again in a few minutes.")
+    try:
+        return await _run(localsetup.apply, p, body.area.strip(), body.device, body.keywords, body.replace)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/projects/{pid}/google-numbers")
+async def project_google_numbers(pid: int, user=User):
+    p = _own("projects", pid, user)
+    kws = [k["keyword"] for k in db.query("SELECT keyword FROM tracked_keywords WHERE project_id=?", (pid,))]
+    g = await _run(localsetup.google_numbers, user["id"], p["domain"], kws)
+    return {"connected": g is not None, **(g or {})}
 
 
 @app.get("/api/projects/{pid}/cannibalization")

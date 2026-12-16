@@ -274,12 +274,8 @@ def _improve(queries: list[dict], by_page: list[dict], brand: str) -> list[dict]
 
 # ---- the document -------------------------------------------------------------------------
 
-def collect(uid: int) -> list[dict]:
-    board = mysites.board(uid)
-    audits, sums = {}, {}
-    for s in board:
-        sums[s["domain"]], audits[s["domain"]] = _audit(s["audit_id"])
-    copies = _copies(audits)
+def offices_by_site(uid: int) -> dict[str, list[dict]]:
+    """The towns of your Local SEO businesses, per website."""
     offices_by: dict[str, list[dict]] = defaultdict(list)
     for r in db.query("SELECT data FROM local_businesses WHERE user_id=?", (uid,)):
         d = json.loads(r["data"])
@@ -287,6 +283,16 @@ def collect(uid: int) -> list[dict]:
         t = localkw.parse_town(f"{d['city']}, {m.group(1) if m else d.get('state') or ''}") if d.get("city") else None
         if t and t["town"]:
             offices_by[mydomains._clean(d.get("website") or "")].append(t)
+    return offices_by
+
+
+def collect(uid: int) -> list[dict]:
+    board = mysites.board(uid)
+    audits, sums = {}, {}
+    for s in board:
+        sums[s["domain"]], audits[s["domain"]] = _audit(s["audit_id"])
+    copies = _copies(audits)
+    offices_by = offices_by_site(uid)
     live: dict[str, list[tuple[str, str]]] = {}
     smaps: dict[str, list[dict]] = {}
     for s in board:

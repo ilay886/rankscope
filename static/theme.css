@@ -226,3 +226,13 @@ td.kw { min-width: 190px; }
 @media (max-width:700px){.sr-tools{position:static}.sr-doc table,.sr-doc tbody,.sr-doc tr,.sr-doc td{display:block}.sr-doc thead{display:none}.sr-doc tr{border-bottom:1px solid var(--line);padding:8px 0}.sr-doc td{border:0;padding:1px 0}
   .sr-doc td:nth-child(1){font-weight:600}.sr-doc td:nth-child(3)::before{content:"Health: "}.sr-doc td:nth-child(4)::before{content:"Google clicks: "}.sr-doc td:nth-child(5)::before{content:"Start with: "}}
 @media print{.sr-top,.sr-bar,.sr-side{display:none!important}.sr-layout{display:block}.sr-paper{border:0;padding:0;break-inside:auto}.sr-doc{font-size:11pt}.sr-doc h2,.sr-doc h3{break-after:avoid}.sr-doc li,.sr-doc tr{break-inside:avoid}}
+/* local setup + Google's real numbers */
+.lsu-kws{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:2px 20px;margin-bottom:10px;font-size:14px}
+.lsu-kws label{display:flex;gap:8px;align-items:baseline;padding:4px 0}
+.lsu-kws input{width:auto;flex:none;margin:0}
+.lsu-kws label span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+.lsu-kws .muted{font-size:12px;white-space:nowrap}
+.lsu details,.ls-real details{margin:8px 0 12px;font-size:13px}
+.lsu summary,.ls-real summary{cursor:pointer;color:var(--blue)}
+.ls-warn,.ls-real{margin-bottom:16px}.ls-warn{background:var(--warn-2);border-color:#f0d9a8;font-size:14px}
+@media (max-width:700px){.lsu-kws{grid-template-columns:1fr}.lsu-kws label{flex-wrap:wrap}.lsu-kws .muted{width:100%;padding-left:24px}}
