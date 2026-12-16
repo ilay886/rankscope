@@ -138,6 +138,9 @@ _STOP = {"in", "near", "me", "the", "a", "an", "and", "of", "for", "to", "my", "
 # real town names that are also everyday words in these trades: too easy to mix up
 _WORDS = {"spring", "steel", "glass", "wood", "center", "home", "price", "single", "double", "white", "black", "brown", "green", "energy", "service",
           "commercial", "industrial", "screen", "roller", "track", "flat", "metal", "stone", "slate", "cedar", "castle", "bright", "champion", "enterprise"}
+# say how or how much, not what: no service name on their own, and left out of page names
+_GENERIC = {"repair", "repairs", "service", "services", "replacement", "installation", "install", "fix", "emergency", "commercial", "residential"}
+_PRICE = {"estimate", "estimates", "cost", "costs", "price", "prices", "quote", "quotes", "free", "same", "day", "24", "7"}
 _NOT_STATE = {"in", "or", "me", "ok", "hi", "oh", "la", "id", "ma", "al", "co", "de", "pa"}  # also ordinary words: need a / before them
 
 
@@ -200,15 +203,20 @@ def page_ideas(queries: list[dict], pages: list[tuple[str, str]], towns: dict[st
         hit = next((" ".join(words[i:i + n]) for n in (4, 3, 2, 1) for i in range(len(words) - n + 1) if " ".join(words[i:i + n]) in towns), None)
         if not hit or set(hit.split()) <= vocab:
             continue
+        town, st = towns[hit]
+        area = re.search(rf" {hit} (county|valley) ", f" {' '.join(words)} ")
+        if area:  # "montgomery county pa" is the county, not the town called Montgomery
+            hit, town = f"{hit} {area[1]}", f"{town} {area[1].title()}"
         rest = f" {' '.join(words)} ".replace(f" {hit} ", " ", 1).split()
         said = next((w.upper() for w in rest if w.upper() in localkw.STATES and w not in {"in", "or", "me", "hi", "ok"}), "")
-        town, st = towns[hit]
         if said and st and said != st:
             continue  # the same town name in a state this site doesn't work in
-        service = " ".join(w for w in rest if ours(w))
-        if not service:
+        # name the service with every word the site itself uses somewhere, so "electric gate repair" isn't cut to "repair"
+        service = " ".join(w for w in rest if (ours(w) or w in counts) and len(w) > 2 and w not in _STOP | _PRICE | codes)
+        if not any(ours(w) for w in rest) or set(service.split()) <= _GENERIC:
             continue
-        e = found.setdefault(hit, {"town": town, "state": st or said, "impressions": 0, "clicks": 0, "_pos": 0.0, "queries": [], "_svc": Counter()})
+        e = found.setdefault(hit, {"town": town, "state": st or said, "impressions": 0, "clicks": 0, "_pos": 0.0, "queries": [], "_svc": Counter(), "_said": False})
+        e["_said"] = e["_said"] or bool(said)
         e["impressions"] += q["impressions"]
         e["clicks"] += q["clicks"]
         e["_pos"] += q["position"] * q["impressions"]
@@ -218,7 +226,8 @@ def page_ideas(queries: list[dict], pages: list[tuple[str, str]], towns: dict[st
     for key, e in found.items():
         pos = e.pop("_pos") / max(1, e["impressions"])
         svc = e.pop("_svc")
-        if e["impressions"] < 10 or pos <= 5 or _covered(key, pages):
+        named = e.pop("_said")
+        if e["impressions"] < 10 or pos <= 5 or _covered(key, pages) or (pos > 50 and not named):  # far down and no state said: likely another town with this name
             continue
         e["queries"] = [q for _, q in sorted(e["queries"], reverse=True)[:3]]
         out.append({**e, "service": svc.most_common(1)[0][0], "position": round(pos, 1), "why": "searches"})

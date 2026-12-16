@@ -2649,7 +2649,8 @@ async function start() {
   }
   route();
 }
-start();
+// Wait until every script has run: pages are defined in several files, and a fast server used to open Home instead
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 
 // The top search bar (domain / URL / keyword) lives in explorer.js.
