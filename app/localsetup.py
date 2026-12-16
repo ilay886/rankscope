@@ -13,6 +13,7 @@ from . import db, dfs, free, google, kwrec, localkw, sitereport
 KEEP = 25            # keywords per site: enough to follow, and it keeps the weekly check cheap
 MAX_PER_PLACE = 4    # don't fill the list with one town
 _cache: dict[tuple, tuple[float, list[dict]]] = {}
+_totals: dict[tuple, dict] = {}  # the site's full clicks and views: Google leaves rare searches out of the list of searches
 
 
 def searches(uid: int, domain: str) -> list[dict] | None:
@@ -24,7 +25,12 @@ def searches(uid: int, domain: str) -> list[dict] | None:
     if not site:
         return None
     end = date.today() - timedelta(days=2)
-    rows = google._gsc_query(uid, site, (end - timedelta(days=27)).isoformat(), end.isoformat(), ["query"], 5000)
+    start = (end - timedelta(days=27)).isoformat()
+    rows = google._gsc_query(uid, site, start, end.isoformat(), ["query"], 5000)
+    days = google._gsc_query(uid, site, start, end.isoformat(), ["date"], 100)
+    shown = sum(d["impressions"] for d in days)
+    _totals[(uid, domain)] = {"clicks": sum(d["clicks"] for d in days), "impressions": shown,
+                              "position": round(sum(d["position"] * d["impressions"] for d in days) / shown, 1) if shown else None}
     out: dict[str, dict] = {}
     for r in rows:  # "a+b" and odd spaces are the same search typed by a tool
         k = " ".join(re.sub(r"[+,\u200b\u00a0]", " ", r["query"].lower()).split())
@@ -235,8 +241,5 @@ def google_numbers(uid: int, domain: str, keywords: list[str]) -> dict | None:
     if rows is None:
         return None
     by = {r["query"]: r for r in rows}
-    imp = sum(r["impressions"] for r in rows)
-    return {"clicks": sum(r["clicks"] for r in rows), "impressions": imp, "searches": len(rows),
-            "position": round(sum(r["position"] * r["impressions"] for r in rows) / imp, 1) if imp else None,
-            "page1": sum(r["position"] <= 10 for r in rows), "top": rows[:100],
+    return {**_totals[(uid, domain)], "searches": len(rows), "page1": sum(r["position"] <= 10 for r in rows), "top": rows[:100],
             "keywords": {k: by[k] for k in (x.lower() for x in keywords) if k in by}}

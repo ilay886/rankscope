@@ -56,7 +56,7 @@ async function googleTop(pr, el, note) {
   }
   el.insertAdjacentHTML("afterbegin", `<div class="card section ls-real"><h2>${GLOGO} Real numbers from Google, last 28 days</h2>
     <div class="kpis">${kpi("Clicks", num(g.clicks), "", true)}${kpi("Times shown", num(g.impressions))}${kpi("Different searches", num(g.searches) + (g.searches >= 4900 ? "+" : ""))}${kpi("Searches on page 1", num(g.page1), "average position 10 or better")}${kpi("Average position", g.position ?? "—")}</div>
-    <details><summary>See the searches people used</summary><div class="lsTop"></div></details><p class="muted" style="font-size:12px;margin:8px 0 0">${esc(note)}</p></div>`);
+    <details><summary>See the searches people used</summary><p class="muted" style="font-size:12px;margin:6px 0">Google leaves very rare searches out of this list, so its clicks add up to less than the total above.</p><div class="lsTop"></div></details><p class="muted" style="font-size:12px;margin:8px 0 0">${esc(note)}</p></div>`);
   const det = el.querySelector(".ls-real details");
   det.addEventListener("toggle", () => { if (det.open && !det.dataset.on) { det.dataset.on = 1; makeTable(det.querySelector(".lsTop"), { csv: `${pr.domain}-google-searches`, rows: g.top, pageSize: 25, columns: [
     { key: "query", label: "Search", render: (x) => kwLink(x.query) }, { key: "position", label: "Avg. position", num: true }, { key: "impressions", label: "Times shown", num: true, render: (x) => num(x.impressions) }, { key: "clicks", label: "Clicks", num: true }] }); } });
