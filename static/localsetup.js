@@ -2,23 +2,25 @@
 const lsTown = (a) => (a ? a.split(",").slice(0, -1).join(", ") : "Whole United States");
 const lsDev = (d) => (d === "mobile" ? "phone" : "desktop");
 
-views.localsetup = async () => {
-  view.innerHTML = `<h1>Local setup</h1><p class="sub">Check rankings from the town each site serves, on a phone, for searches people really used to find it on Google. Nothing changes until you press Use this setup.</p><div id="lsu">${loading("Reading your real Google searches… (up to a minute)")}</div>`;
-  let r;
-  try { r = (await api("/api/local-setup")).items; } catch (e) { $("#lsu").innerHTML = errorBox(e); return; }
+async function lsDraw(r) {
   const same = (x) => x.suggest && x.area === x.suggest.area && x.device === x.suggest.device && x.suggest.keywords.every((k) => x.now.includes(k.keyword));
   $("#lsu").innerHTML = r.length ? r.map((x) => {
     const s = x.suggest, gone = s && s.keywords.length ? x.now.filter((k) => !s.keywords.some((q) => q.keyword === k)) : [];
     return `<div class="card section lsu" data-id="${x.id}"><div class="card-head"><h2>${esc(x.name)} <span class="muted" style="font-weight:400;font-size:13px">${esc(x.domain)}</span></h2>${same(x) ? '<span class="chip transactional" style="text-transform:none">Already set up</span>' : ""}</div>
       <p style="margin:0 0 4px">Now: <b>${esc(lsTown(x.area))}</b>, ${lsDev(x.device)}, ${x.now.length} keywords</p>
-      ${s ? `<p style="margin:0 0 10px">Suggested: <b>${esc(lsTown(s.area))}</b>, ${lsDev(s.device)}${s.keywords.length ? `, ${s.keywords.length} real searches` : ", same keywords"}</p>` : ""}
+      ${s ? `<p class="lsu-to">Suggested: <select data-town aria-label="Town">${x.towns.map((t) => `<option value="${esc(t.area)}" ${t.area === s.area ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select> ${lsDev(s.device)}, ${s.keywords.length ? `${s.keywords.length} keywords` : "same keywords"}</p>` : ""}
       ${x.reason ? `<p class="muted" style="margin:0 0 10px">${esc(x.reason)}</p>` : ""}
-      ${s && s.keywords.length ? `<div class="lsu-kws">${s.keywords.map((k) => `<label><input type="checkbox" value="${esc(k.keyword)}" checked><span>${esc(k.keyword)}</span><span class="muted">position ${k.position} · ${num(k.impressions)} views</span></label>`).join("")}</div>
+      ${s && s.keywords.length ? `<div class="lsu-kws">${s.keywords.map((k) => `<label><input type="checkbox" value="${esc(k.keyword)}" checked><span>${esc(k.keyword)}</span><span class="muted">${k.position == null ? "main service, not shown yet" : `position ${k.position} · ${num(k.impressions)} views`}</span></label>`).join("")}</div>
         ${gone.length ? `<details><summary>${gone.length} keywords this stops following</summary><p class="muted" style="font-size:13px">${gone.map(esc).join(", ")}</p></details>` : ""}` : ""}
       ${s && !same(x) ? `<button class="btn" data-use>Use this setup</button>` : ""}</div>`;
   }).join("") : `<div class="card empty">No projects yet.</div>`;
   view.querySelectorAll(".lsu").forEach((card) => {
-    const x = r.find((y) => y.id === Number(card.dataset.id)), b = card.querySelector("[data-use]");
+    const x = r.find((y) => y.id === Number(card.dataset.id)), b = card.querySelector("[data-use]"), town = card.querySelector("[data-town]");
+    if (town) town.onchange = async () => {
+      town.disabled = true;
+      try { const [z] = (await api(`/api/local-setup?${new URLSearchParams({ pid: x.id, area: town.value })}`)).items; lsDraw(r.map((y) => (y.id === x.id ? z : y))); }
+      catch (e) { toast(e.message, true); town.disabled = false; }
+    };
     if (!b) return;
     b.onclick = async () => {
       const kws = [...card.querySelectorAll(".lsu-kws input:checked")].map((i) => i.value), replace = x.suggest.keywords.length > 0;
@@ -30,11 +32,16 @@ views.localsetup = async () => {
       b.disabled = true; b.textContent = "Saving…";
       try {
         const z = await api(`/api/projects/${x.id}/local-setup`, { method: "POST", body: { area: x.suggest.area, device: x.suggest.device, keywords: kws, replace } });
-        b.remove(); card.querySelector(".card-head").insertAdjacentHTML("beforeend", '<span class="chip transactional" style="text-transform:none">Saved</span>');
+        b.remove(); if (town) town.disabled = true; card.querySelector(".card-head").insertAdjacentHTML("beforeend", '<span class="chip transactional" style="text-transform:none">Saved</span>');
         toast(`Saved: ${z.added} keywords added, ${z.removed} removed.${STATUS.rank_paused ? " The first local check runs when your DataForSEO limit allows it." : " The first local check starts within a few minutes."}`);
       } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = "Use this setup"; }
     };
   });
+}
+
+views.localsetup = async () => {
+  view.innerHTML = `<h1>Local setup</h1><p class="sub">Check rankings from the town each site serves, on a phone, for searches people really used to find it on Google. Nothing changes until you press Use this setup.</p><div id="lsu">${loading("Reading your real Google searches… (up to a minute)")}</div>`;
+  try { lsDraw((await api("/api/local-setup")).items); } catch (e) { if ($("#lsu")) $("#lsu").innerHTML = errorBox(e); }
 };
 
 // Google's own numbers on top of a project tab. Everything below it there is an estimate or a single check.

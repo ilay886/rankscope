@@ -236,3 +236,4 @@ td.kw { min-width: 190px; }
 .lsu summary,.ls-real summary{cursor:pointer;color:var(--blue)}
 .ls-warn,.ls-real{margin-bottom:16px}.ls-warn{background:var(--warn-2);border-color:#f0d9a8;font-size:14px}
 @media (max-width:700px){.lsu-kws{grid-template-columns:1fr}.lsu-kws label{flex-wrap:wrap}.lsu-kws .muted{width:100%;padding-left:24px}}
+.lsu-to{margin:0 0 10px}.lsu-to select{width:auto;font-weight:600;padding:5px 8px}

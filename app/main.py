@@ -1281,11 +1281,13 @@ class LocalSetupIn(BaseModel):
 
 
 @app.get("/api/local-setup")
-async def local_setup(user=User):
+async def local_setup(pid: int | None = None, area: str = Query("", max_length=200), user=User):
     """For every project: the town, device and real searches it should use. Changes nothing."""
     if not dfs.ready():
         raise HTTPException(400, "Local ranking checks need DataForSEO. Connect it in Settings first.")
-    return {"items": await _run(localsetup.board, user["id"])}
+    if area and not dfs.is_area("us", area):
+        raise HTTPException(400, "Pick the town from the list.")
+    return {"items": await _run(localsetup.board, user["id"], pid, area)}
 
 
 @app.post("/api/projects/{pid}/local-setup")

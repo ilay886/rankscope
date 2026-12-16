@@ -58,20 +58,50 @@ def _place(query: str, towns: dict[str, tuple[str, str]]) -> tuple[str, str, str
     return None
 
 
-def home_town(domain: str, rows: list[dict], towns: dict[str, tuple[str, str]], offices: list[dict]) -> tuple[str, str] | None:
-    """(town, state): the office, else the town in the domain name, else the town most searches name."""
-    if offices and offices[0]["abbr"]:
-        return offices[0]["label"].split(",")[0], offices[0]["abbr"]
-    flat = re.sub(r"[^a-z]", "", domain.split(".")[0].lower())
-    named = [k for k in towns if len(k) >= 5 and k.replace(" ", "") in flat and towns[k][1]]
-    if named:
-        return towns[max(named, key=len)]
+def _area(town: str, st: str) -> str:
+    return f"{town},{localkw.STATES.get(st, st)},United States"
+
+
+def home_towns(domain: str, rows: list[dict], towns: dict[str, tuple[str, str]], offices: list[dict], states: set[str]) -> list[tuple[str, str]]:
+    """(town, state) the site most likely serves, best first: the office, the town in the domain name, then the towns its searches name."""
+    out = [(o["label"].split(",")[0], o["abbr"]) for o in offices if o["abbr"]]
+    said: Counter = Counter()  # which state people add after a town's name ("allentown pa")
     seen: Counter = Counter()
     for r in rows:
         p = _place(r["query"], towns)
-        if p and not p[0].endswith((" county", " valley")) and p[2]:
-            seen[(p[1], p[2])] += r["impressions"]
-    return seen.most_common(1)[0][0] if seen else None
+        if not p or p[0].endswith((" county", " valley")):
+            continue
+        st = next((w.upper() for w in r["query"].split() if w.upper() in localkw.STATES and w not in {"in", "or", "me", "hi", "ok"}), "") or p[2]
+        if st:
+            said[(p[0], st)] += r["impressions"]
+        if r["position"] <= 40:  # many different searches say more than one search shown often
+            seen[p[0]] += min(r["impressions"], 60) ** 0.5
+
+    def place(key):
+        st = towns[key][1] or max(states or {""}, key=lambda s: said[(key, s)])
+        return towns[key][0], st
+    flat = re.sub(r"[^a-z]", "", domain.split(".")[0].lower())
+    out += [place(k) for k in sorted((k for k in towns if len(k) >= 5 and k.replace(" ", "") in flat), key=len, reverse=True)]
+    out += [place(k) for k, _ in seen.most_common(12)]
+    return [x for x in dict.fromkeys(out) if x[1] and dfs.is_area("us", _area(*x))][:8]
+
+
+def targets(rows: list[dict], picks: list[dict], towns: dict[str, tuple[str, str]], home: tuple[str, str], label: str, n: int = 3) -> list[dict]:
+    """The site's main services with its own town. Worth following even before Google shows the site for them."""
+    have = {sitereport._norm(re.sub(rf"\b{home[1].lower()}\b", "", p["keyword"])) for p in picks}
+    out = []
+    for r in rows:
+        k = re.sub(r"\b(emergency|commercial|residential)\b ?", "", r["query"]).strip()  # "commercial garage door repair" -> the main service
+        if len(out) >= n:
+            break
+        if (not re.search(r"\b(repair|installation|replacement|company|contractors?)$", k) or not 2 <= len(k.split()) <= 4 or _place(k, towns)
+                or re.search(r"\b(near|best|cheap|buy|cost)\b", k) or re.match(r"experts? ", k) or re.sub(r"[^a-z]", "", k) in label):
+            continue
+        kw = f"{k} {home[0].lower()}"
+        if sitereport._norm(kw) in have or any(o["keyword"].startswith(kw) for o in out):
+            continue
+        out.append({"keyword": f"{kw} {home[1].lower()}", "impressions": 0, "clicks": 0, "position": None, "place": home[0]})
+    return out
 
 
 def pick(domain: str, rows: list[dict], towns: dict[str, tuple[str, str]], home: tuple[str, str] | None, n: int = KEEP) -> list[dict]:
@@ -83,7 +113,7 @@ def pick(domain: str, rows: list[dict], towns: dict[str, tuple[str, str]], home:
         k = r["query"]
         words = k.split()
         flat = re.sub(r"[^a-z]", "", k)
-        if r["impressions"] < 5 or not 2 <= len(words) <= 8 or r["position"] > 80:
+        if r["impressions"] < 5 or not 2 <= len(words) <= 8 or r["position"] > 50:
             continue
         if flat and (flat in label or label in flat or any(b in flat for b in brands)) or any(len(w) >= 3 and label.startswith(w) and w not in towns
                                                                                        and w not in {"garage", "door", "doors", "gate", "gates", "roof", "roofing"} for w in words):
@@ -118,11 +148,11 @@ def pick(domain: str, rows: list[dict], towns: dict[str, tuple[str, str]], home:
     return res
 
 
-def suggest(p: dict, offices: list[dict], urls: list[str]) -> dict:
-    """The suggested town, device and keywords for one project, next to what it uses now."""
+def suggest(p: dict, offices: list[dict], urls: list[str], area: str = "") -> dict:
+    """The suggested town, device and keywords for one project, next to what it uses now. area: a town the user picked instead."""
     kws = db.query("SELECT id, keyword FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (p["id"],))
     out = {"id": p["id"], "name": p["name"], "domain": p["domain"], "area": p.get("rank_area"), "device": p.get("device") or "desktop",
-           "now": [k["keyword"] for k in kws], "suggest": None, "reason": ""}
+           "now": [k["keyword"] for k in kws], "suggest": None, "reason": "", "towns": []}
     if p["location_code"] != 2840:
         return {**out, "reason": "This project is outside the United States. Local setup works for US towns."}
     try:
@@ -141,31 +171,39 @@ def suggest(p: dict, offices: list[dict], urls: list[str]) -> dict:
     for q in rows:
         q.pop("_st", None)
     towns = sitereport._gazetteer(states, offices)
-    parts = (p.get("rank_area") or "").split(",")
-    home = (parts[0], next((a for a, n in localkw.STATES.items() if n == parts[1]), "")) if len(parts) == 3 else home_town(p["domain"], rows, towns, offices)  # a town you chose stays
-    if not home:
+    options = home_towns(p["domain"], rows, towns, offices, states)
+    chosen = area or p.get("rank_area") or ""  # a town you chose stays
+    parts = chosen.split(",")
+    if len(parts) == 3:
+        home = (parts[0], next((a for a, n in localkw.STATES.items() if n == parts[1]), ""))
+        options = [home, *(o for o in options if o != home)]
+    if not options:
         return {**out, "reason": "Couldn't tell which town this site serves. Pick one in the project's Settings."}
-    area = f"{home[0]},{localkw.STATES.get(home[1], home[1])},United States"
-    if not dfs.is_area("us", area):
-        return {**out, "reason": f"{home[0]}, {home[1]} isn't a place Google lets us search from. Pick a bigger town in the project's Settings."}
+    home = options[0]
+    out["towns"] = [{"area": _area(*o), "label": f"{o[0]}, {o[1]}"} for o in options]
+    area = _area(*home)
     picks = pick(p["domain"], rows, towns, home)
+    picks = targets(rows, picks, towns, home, re.sub(r"[^a-z]", "", p["domain"].split(".")[0].lower())) + picks
+    picks = picks[:KEEP]
     if len(picks) < 3:
         return {**out, "suggest": {"area": area, "device": "mobile", "keywords": []},
                 "reason": "Too few real searches yet to pick keywords, so only the town and mobile would change."}
     return {**out, "suggest": {"area": area, "device": "mobile", "keywords": picks}}
 
 
-def board(uid: int) -> list[dict]:
+def board(uid: int, pid: int | None = None, area: str = "") -> list[dict]:
     from . import freeweb
     offices = sitereport.offices_by_site(uid)
     out = []
     for p in db.query("SELECT * FROM projects WHERE user_id=? ORDER BY name", (uid,)):
+        if pid and p["id"] != pid:
+            continue
         dom = dfs._dom(p["domain"])
         try:
             urls = [u["url"] for u in freeweb.sitemap_urls(dom)]
         except Exception:  # noqa: BLE001 - site down: the searches still name the towns
             urls = []
-        out.append(suggest(p, offices.get(dom, []), urls))
+        out.append(suggest(p, offices.get(dom, []), urls, area))
     return out
 
 
