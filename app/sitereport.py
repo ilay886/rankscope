@@ -358,7 +358,7 @@ def _idea_text(i: dict) -> str:
     return f"<b>{escape(page_title(i))}</b>: {escape(why)}.{escape(also)}"
 
 
-def document(sites: list[dict], diff: list[dict] | None, notes: str = "") -> str:
+def document(sites: list[dict], diff: list[dict] | None, notes: str = "", own: str = "") -> str:
     e = escape
     li = lambda html: f"<li>{BOX}{html}</li>"  # noqa: E731
     npages = sum(len(s["pages"]) for s in sites)
@@ -370,7 +370,7 @@ def document(sites: list[dict], diff: list[dict] | None, notes: str = "") -> str
         clicks = "—" if m.get("clicks") is None else f"{m['clicks']:,}" + (f" (was {m['clicks_prev']:,})" if m.get("clicks_prev") is not None else "")
         h.append(f"<tr><td>{e(s['domain'])}</td><td>{VERDICT[s['status']]}</td><td>{'—' if m.get('health') is None else m['health']}</td><td>{clicks}</td>"
                  f"<td>{e(s['fixes'][0]['text']) if s['fixes'] else 'Nothing to fix'}</td></tr>")
-    h.append("</tbody></table>")
+    h.append("</tbody></table>" + own)
     if diff is not None:
         h.append("<h2>What changed since the last report</h2>")
         if not diff:
@@ -398,8 +398,22 @@ def document(sites: list[dict], diff: list[dict] | None, notes: str = "") -> str
 
 def _notes(html: str) -> str:
     """Whatever you wrote under "Your notes" moves on to the next report."""
-    m = re.search(r"<h2>\s*Your notes\s*</h2>(.*)$", html or "", re.S | re.I)
+    m = re.search(r"<h2>\s*Your notes\s*</h2>(.*?)(?=<h2[ >]|$)", html or "", re.S | re.I)
     return m.group(1) if m and re.sub(r"<[^>]+>|\s", "", m.group(1)) else ""
+
+
+_WRITTEN = {"summary", "what changed since the last report", "what to do on each website", "your notes"}
+
+
+def _own_sections(html: str) -> str:
+    """Sections you added yourself (any other big heading), with their ticks: they move on to the next report too."""
+    out = []
+    for part in re.split(r"(?=<h2[ >])", html or "")[1:]:
+        m = re.match(r"<h2[^>]*>(.*?)</h2>", part, re.S)
+        name = re.sub(r"<[^>]+>|&nbsp;|\s+", " ", m.group(1)).strip().lower() if m else ""
+        if name and name not in _WRITTEN:
+            out.append(part)
+    return "".join(out)
 
 
 # ---- schedule -----------------------------------------------------------------------------
@@ -434,7 +448,8 @@ def create(uid: int) -> int | None:
         sites = collect(uid)
         if not sites:
             raise ValueError("Add a website first (My domains or Projects).")
-        html = document(sites, compare(sites, json.loads(prev["data"])["sites"]) if prev else None, _notes(prev["html"]) if prev else "")
+        html = document(sites, compare(sites, json.loads(prev["data"])["sites"]) if prev else None, _notes(prev["html"]) if prev else "",
+                        _own_sections(prev["html"]) if prev else "")
         now = time.time()
         title = f"Website report · {time.strftime('%b')} {time.localtime(now).tm_mday}, {time.localtime(now).tm_year}"
         rid = db.execute("INSERT INTO site_reports(user_id, created, updated, title, html, data) VALUES (?,?,?,?,?,?)",
