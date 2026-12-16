@@ -1,4 +1,5 @@
-"""Position Tracking: daily positions for a project's keywords (+ competitors), with drop alerts.
+"""Position Tracking: positions for a project's keywords (+ competitors), with drop alerts.
+Checked every week with DataForSEO, every day with the free sources below.
 
 * Your site, if it's in Google Search Console: exact Google positions (free).
 * Otherwise, and for competitors: live web search positions (DuckDuckGo/Bing, top 30).
@@ -7,10 +8,26 @@ import json
 import threading
 import time
 
-from . import db, dfs, free, freeweb, notify
+from . import config, db, dfs, free, freeweb, notify
 
 _checking: set[int] = set()
 _lock = threading.Lock()
+RETRY_H = 6  # a check that was cut off runs again after this many hours
+PAUSED = "Your DataForSEO monthly limit is used up, so ranking checks are paused until next month. Raise the limit in Settings to check now."
+
+
+def every_h() -> float:
+    """Hours between automatic checks."""
+    return config.RANK_CHECK_INTERVAL_HOURS or (168 if dfs.ready() else 24)
+
+
+def real_only() -> str:
+    """SQL condition on rank_history: with DataForSEO, leave out positions from the free web search (it isn't Google) for
+    keywords that also have real Google positions. They got in while the monthly limit was used up."""
+    if not dfs.ready():
+        return "1"
+    return ("(COALESCE(rank_history.source, '') != 'web' OR NOT EXISTS (SELECT 1 FROM rank_history g "
+            "WHERE g.keyword_id=rank_history.keyword_id AND g.source='google'))")
 
 
 def _match(result_domain: str, target: str) -> bool:
@@ -27,7 +44,7 @@ def find_position(keyword: str, project: dict) -> tuple[int | None, str | None]:
 
 
 def _last_position(kid: int) -> tuple[int | None, str | None] | None:
-    row = db.query_one("SELECT position, source FROM rank_history WHERE keyword_id=? ORDER BY checked DESC LIMIT 1", (kid,))
+    row = db.query_one(f"SELECT position, source FROM rank_history WHERE keyword_id=? AND {real_only()} ORDER BY checked DESC LIMIT 1", (kid,))
     return (row["position"], row["source"]) if row else None
 
 
@@ -46,6 +63,9 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
         uid = project.get("user_id")
         comps = [c for c in json.loads(project.get("competitors") or "[]") if c]
         paid = dfs.ready()
+        if dfs.over_budget():
+            return {"status": "paused", "checked": 0, "errors": [PAUSED], "source": "google"}
+        stopped = False
         site = free.gsc_site_for(uid, project["domain"]) if uid and not paid else None  # with DataForSEO: real daily Google positions
         now = time.time()
         before = {k["id"]: _last_position(k["id"]) for k in kws}
@@ -75,7 +95,8 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                 except dfs.DFSError as e:
                     errors.append(f"{k['keyword']}: {e}")
                     if "limit" in str(e) or "balance" in str(e):
-                        paid = False
+                        stopped = True  # don't fill the rest with positions from another search engine
+                        break
             if results is None and (not site or comps):
                 try:
                     results = freeweb.web_search(k["keyword"], project["location_code"], pages=1)
@@ -103,7 +124,8 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                     db.execute("INSERT INTO competitor_ranks(keyword_id, domain, checked, position) VALUES (?,?,?,?)",
                                (k["id"], c, now, hit["position"] if hit else None))
         if not keyword_ids:
-            db.execute("UPDATE projects SET last_checked = ?, source = ? WHERE id = ?", (now, "google" if paid else "gsc" if site else "web", project_id))
+            done = now - max(0, every_h() - RETRY_H) * 3600 if stopped else now
+            db.execute("UPDATE projects SET last_checked = ?, source = ? WHERE id = ?", (done, "google" if paid else "gsc" if site else "web", project_id))
             _drop_alerts(project, kws, before, new_pos)
         return {"status": "done", "checked": len(new_pos), "errors": errors[:5], "source": "google" if paid else "gsc" if site else "web"}
     finally:
@@ -159,7 +181,7 @@ def cannibalization(project: dict, uid: int | None, days: int = 30) -> list[dict
     since = time.time() - days * 86400
     kws = db.query("SELECT id, keyword FROM tracked_keywords WHERE project_id=?", (project["id"],))
     for k in kws:
-        hist = db.query("SELECT checked, position, url FROM rank_history WHERE keyword_id=? AND checked>? AND url IS NOT NULL "
+        hist = db.query(f"SELECT checked, position, url FROM rank_history WHERE keyword_id=? AND checked>? AND url IS NOT NULL AND {real_only()} "
                         "ORDER BY checked", (k["id"], since))
         urls: dict[str, dict] = {}
         swaps, last = 0, None

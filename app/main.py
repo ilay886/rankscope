@@ -446,7 +446,7 @@ def secret_key(user=User):
 def status(user=User):
     return {
         "user": auth.public(user), "default_location": user["default_location"] or DEF_LOC, "default_language": DEF_LANG,
-        "locations": LOCATIONS, "audit_max_pages": config.AUDIT_MAX_PAGES, "rank_interval_hours": config.RANK_CHECK_INTERVAL_HOURS,
+        "locations": LOCATIONS, "audit_max_pages": config.AUDIT_MAX_PAGES, "rank_interval_hours": rank.every_h(), "rank_paused": rank.PAUSED if dfs.over_budget() else None,
         "google": google.connection(user["id"]), "bing_key": bool(google.setting("bing_api_key")),
         "places_key": bool(google.setting("places_api_key")), "unread_alerts": notify.unread(user["id"]),
         "email": notify.email_enabled(), "ai": ai.ready(), "dfs": dfs.ready(),
@@ -1265,6 +1265,8 @@ def get_project(pid: int, days: int = 90, user=User):
     p.update({"keywords": r["keywords"], "stats": r["stats"], "trend": r["trend"], "competitors": r["competitors"],
               "competitor_stats": r["competitor_stats"], "checking": rank.is_checking(pid), "share_of_voice": r["share_of_voice"],
               "serp_features": r["serp_features"], "landing_pages": r["landing_pages"], "tags": r["tags"]})
+    if dfs.ready() and p["source"] == "web" and any(h["source"] == "google" for k in r["keywords"] for h in k["history"]):
+        p["source"] = "google"  # the last check was a stand-in web search; the positions shown are the real Google ones
     return p
 
 
@@ -1338,6 +1340,8 @@ async def check_now(pid: int, user=User):
     _own("projects", pid, user)
     if rank.is_checking(pid):
         return {"status": "already_running"}
+    if dfs.over_budget():
+        raise HTTPException(400, rank.PAUSED)
     asyncio.get_event_loop().run_in_executor(pool, rank.check_project, pid)
     return {"status": "started"}
 

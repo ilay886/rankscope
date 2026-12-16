@@ -51,6 +51,11 @@ def month_spend() -> float:
     return db.query_one("SELECT COALESCE(SUM(cost),0) c FROM api_usage WHERE endpoint LIKE 'dfs:%' AND ts>=?", (_month_start(),))["c"]
 
 
+def over_budget() -> bool:
+    """Connected, but this month's limit is used up."""
+    return ready() and month_spend() >= limit()
+
+
 _spend_lock = threading.Lock()
 _inflight = [0.0]
 _EST = 0.05  # assumed cost of a request still running; the real cost is logged when it answers

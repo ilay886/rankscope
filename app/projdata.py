@@ -44,7 +44,7 @@ def ensure() -> None:
 
 
 def due(now: float) -> list[dict]:
-    if not dfs.ready() or dfs.month_spend() >= dfs.limit():  # out of budget: wait, don't use up each project's turn
+    if not dfs.ready() or dfs.over_budget():  # out of budget: wait, don't use up each project's turn
         return []
     ensure()
     return [p for p in db.query("SELECT * FROM projects WHERE data_every > 0 ORDER BY COALESCE(data_last, 0)")

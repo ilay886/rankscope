@@ -32,8 +32,9 @@ AUDIT_USER_AGENT = os.getenv(
     "AUDIT_USER_AGENT", "RankScopeBot/1.0 (+self-hosted SEO audit)"
 )
 
-# Rank tracking: how often each project is re-checked automatically.
-RANK_CHECK_INTERVAL_HOURS = float(os.getenv("RANK_CHECK_INTERVAL_HOURS", "24"))
+# Rank tracking: how often each project is re-checked automatically. 0 = automatic: every week with DataForSEO
+# (each keyword costs about a cent), every day with the free sources.
+RANK_CHECK_INTERVAL_HOURS = float(os.getenv("RANK_CHECK_INTERVAL_HOURS") or 0)
 RANK_TRACKING_ENABLED = os.getenv("RANK_TRACKING_ENABLED", "true").lower() == "true"
 
 # Accounts: the first person to sign up becomes the admin. After that, new sign-ups are

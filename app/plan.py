@@ -93,7 +93,7 @@ def build(pid: int, user: dict) -> dict:
     kws = db.query("SELECT COUNT(*) n FROM tracked_keywords WHERE project_id=?", (pid,))[0]["n"]
     if kws == 0:
         add("track_keywords", "medium", "Setup", "Track your important keywords",
-            "Add the 10–30 searches your customers use, so RankScope can follow your positions daily.", "", f"#/project/{pid}", "keywords",
+            "Add the 10–30 searches your customers use, so RankScope can follow your positions.", "", f"#/project/{pid}", "keywords",
             {"queries": [q["query"] for q in (g["queries"][:30] if g else [])]})
     r = report.rankings(pid, 30)
     for k in [k for k in r["keywords"] if (k["week_change"] or 0) <= -3][:5]:

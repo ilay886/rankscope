@@ -1,9 +1,9 @@
-"""Background scheduler: daily rank checks, page monitors, weekly re-audits and weekly reports."""
+"""Background scheduler: weekly rank checks (daily with free data), page monitors, weekly re-audits and weekly reports."""
 import asyncio
 import json
 import time
 
-from . import ai, aivis, audit, autopilot, links, config, db, monitor, notify, rank, report
+from . import ai, aivis, audit, autopilot, links, config, db, dfs, monitor, notify, rank, report
 
 WEEK = 7 * 86400
 
@@ -20,8 +20,8 @@ async def loop() -> None:
 
 def run_due() -> None:
     now = time.time()
-    if config.RANK_TRACKING_ENABLED:
-        cutoff = now - config.RANK_CHECK_INTERVAL_HOURS * 3600
+    if config.RANK_TRACKING_ENABLED and not dfs.over_budget():  # limit used up: keep the last real positions and wait
+        cutoff = now - rank.every_h() * 3600
         for p in db.query("SELECT id FROM projects WHERE last_checked IS NULL OR last_checked < ?", (cutoff,)):
             rank.check_project(p["id"])
     for m in db.query("SELECT id, interval_h, last_check FROM monitors WHERE paused=0"):

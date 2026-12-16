@@ -6,7 +6,7 @@ import re
 import time
 from collections import Counter, defaultdict
 
-from . import db, dfs
+from . import db, dfs, rank
 
 Q = re.compile(r"^(who|what|how|why|when|where|which|can|does|do|is|are|should|will|could)\b")
 STOP = {"near", "me", "best", "the", "for", "and", "with", "how", "what", "much", "does", "cost", "a", "an", "to", "of", "in", "on", "is",
@@ -121,7 +121,7 @@ def backlink_audit(target: str) -> dict:
 def sensor(uid: int, days: int = 30) -> dict:
     since = time.time() - (days + 1) * 86400
     rows = db.query("SELECT h.keyword_id, h.checked, h.position, h.source FROM rank_history h JOIN tracked_keywords k ON k.id=h.keyword_id "
-                    "JOIN projects p ON p.id=k.project_id WHERE p.user_id=? AND h.checked>? ORDER BY h.keyword_id, h.checked", (uid, since))
+                    f"JOIN projects p ON p.id=k.project_id WHERE p.user_id=? AND h.checked>? AND {rank.real_only().replace('rank_history.', 'h.')} ORDER BY h.keyword_id, h.checked", (uid, since))
     by_kw: dict[int, dict[str, tuple[int, str | None]]] = defaultdict(dict)
     for r in rows:
         by_kw[r["keyword_id"]][time.strftime("%Y-%m-%d", time.gmtime(r["checked"]))] = (r["position"] or 101, r["source"])

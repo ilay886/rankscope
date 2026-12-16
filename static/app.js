@@ -233,6 +233,7 @@ function searchForm(placeholder, value, btn = "Search", extra = "") {
 
 // ---------- views ----------
 const views = {};
+const rankEvery = () => { const h = STATUS.rank_interval_hours; return h === 24 ? "every day" : h === 168 ? "every week" : h % 24 ? `every ${h} hours` : `every ${h / 24} days`; };
 
 const kpi = (label, value, note = "", accent = false) => `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value ${accent ? "accent" : ""}">${value}</div><div class="note">${esc(note)}</div></div>`;
 const emptyState = (msg) => ($("#out").innerHTML = `<div class="card empty">${esc(msg)}</div>`);
@@ -274,7 +275,7 @@ function addTrackButton(container, table) {
 
 views.tracking = async (p) => {
   if (p.id) return projectView(Number(p.id));
-  view.innerHTML = `<h1>Position Tracking</h1><p class="sub">Track your Google rankings daily (every ${STATUS.rank_interval_hours} h) for the keywords that matter.</p>
+  view.innerHTML = `<h1>Position Tracking</h1><p class="sub">Track your Google rankings for the keywords that matter, checked ${rankEvery()}.</p>
     <div class="grid g2" style="grid-template-columns:1.3fr 1fr">
       <div class="card"><h2>Projects</h2><div id="plist">${loading()}</div></div>
       <div class="card"><h2>New project</h2>
@@ -345,7 +346,7 @@ async function projectView(id) {
   view.innerHTML = `<p><a href="#/tracking">← All projects</a></p>
     <div class="card-head"><div><h1>${esc(pr.name)} <a href="#/project?id=${pr.id}&tab=settings" style="font-size:14px;font-weight:500" title="Edit name, keywords, competitors and area">✏️ Edit</a></h1><p class="sub" style="margin:0">${esc(pr.domain)} · ${esc(pr.device)} · ${locName(pr.location_code)} · last checked ${ago(pr.last_checked)}</p></div>
     <div style="display:flex;gap:8px"><button class="btn" id="chk" ${pr.checking ? "disabled" : ""}>${pr.checking ? "Checking…" : "Check now"}</button><button class="btn danger" id="delP">Delete</button></div></div>
-    <div class="card section" style="font-size:13px;padding:12px 18px">${pr.source === "google" ? `${GLOGO} <b>Real daily Google positions (top 100)</b> for you and your competitors, via DataForSEO.` : pr.source === "gsc" ? `${GLOGO} <b>Real positions from Google Search Console</b> — free, updated daily (Google's data runs ~2 days behind).`
+    <div class="card section" style="font-size:13px;padding:12px 18px">${pr.source === "google" ? `${GLOGO} <b>Real Google positions (top 100)</b> for you and your competitors, checked ${rankEvery()} via DataForSEO.` : pr.source === "gsc" ? `${GLOGO} <b>Real positions from Google Search Console</b> — free, updated daily (Google's data runs ~2 days behind).`
       : `Positions from a live web search (DuckDuckGo / Bing results, top 30). ${pr.domain ? `If <b>${esc(pr.domain)}</b> is your site, add it to Google Search Console and <a href="#/settings">connect Google</a> to track your exact Google positions instead.` : ""}`}</div>
     <div class="kpis section">
       ${kpi("Visibility", s.visibility + "%", "share of possible clicks", true)}
@@ -1277,9 +1278,9 @@ views.blaudit = async (p) => {
 views.sensor = async () => {
   view.innerHTML = `<h1>Sensor</h1><p class="sub">How much Google rankings are moving, measured on every keyword you track. A spike on many sites at once usually means a Google update; a spike on one site means something changed there.</p><div id="out">${loading("Measuring…")}</div>`;
   let r; try { r = await api("/api/tools/sensor?days=30"); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
-  if (!r.days.length) { $("#out").innerHTML = `<div class="card muted">Not enough ranking history yet. Sensor needs at least two days of rank checks.</div>`; return; }
+  if (!r.days.length) { $("#out").innerHTML = `<div class="card muted">Not enough ranking history yet. Sensor needs at least two ranking checks.</div>`; return; }
   const col = (v) => (v >= 8 ? "#d93f3f" : v >= 6 ? "#ff642d" : v >= 3 ? "#f5a623" : "#1a9e5c");
-  $("#out").innerHTML = `<div class="kpis">${kpi("Volatility today", `<span style="color:${col(r.today)}">${r.today}/10</span>`, r.label, true)}${kpi("Keywords measured", fmt(r.keywords), "across your projects")}${kpi("Moved 3+ places today", fmt(r.days.at(-1).moved))}</div>
+  $("#out").innerHTML = `<div class="kpis">${kpi("Volatility, last check", `<span style="color:${col(r.today)}">${r.today}/10</span>`, r.label, true)}${kpi("Keywords measured", fmt(r.keywords), "across your projects")}${kpi("Moved 3+ places, last check", fmt(r.days.at(-1).moved))}</div>
     <div class="card"><h2>Last 30 days</h2><div style="height:220px"><canvas id="snC"></canvas></div><p class="muted" style="font-size:12px">0–3 low · 3–6 normal · 6–8 high · 8–10 very high</p></div>`;
   if (window.Chart) charts.push(new Chart($("#snC"), { type: "bar", data: { labels: r.days.map((d) => d.date.slice(5)), datasets: [{ data: r.days.map((d) => d.score), backgroundColor: r.days.map((d) => col(d.score)) }] },
     options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.raw}/10 · avg move ${r.days[c.dataIndex].avg_change} places · ${r.days[c.dataIndex].keywords} keywords` } } }, scales: { y: { min: 0, max: 10 } }, maintainAspectRatio: false } }));
@@ -1992,7 +1993,7 @@ async function projectOverview(pr, el) {
 
 function projectRankings(pr, el) {
   const s = pr.stats;
-  el.innerHTML = `<div class="card" style="font-size:13px;padding:12px 18px;margin-bottom:16px">${pr.source === "google" ? `${GLOGO} <b>Real daily Google positions (top 100)</b> for you and your competitors, plus whether Google shows an AI Overview and cites you — via DataForSEO.` : pr.source === "gsc" ? `${GLOGO} <b>Your positions are exact Google positions from Search Console</b> (Google's data runs ~2 days behind). Competitor positions come from a live web search.`
+  el.innerHTML = `<div class="card" style="font-size:13px;padding:12px 18px;margin-bottom:16px">${pr.source === "google" ? `${GLOGO} <b>Real Google positions (top 100)</b> for you and your competitors, checked ${rankEvery()}, plus whether Google shows an AI Overview and cites you — via DataForSEO.${STATUS.rank_paused ? `<br><b style="color:var(--bad)">Paused:</b> ${esc(STATUS.rank_paused)}` : ""}` : pr.source === "gsc" ? `${GLOGO} <b>Your positions are exact Google positions from Search Console</b> (Google's data runs ~2 days behind). Competitor positions come from a live web search.`
       : `Positions from a live web search (DuckDuckGo / Bing results, top 30). Add <b>${esc(pr.domain)}</b> to Google Search Console and <a href="#/settings">connect Google</a> for exact Google positions.`}</div>
     <div class="kpis">${kpi("Visibility", s.visibility + "%", "share of possible clicks", true)}${kpi("Share of voice", (pr.share_of_voice?.sites?.[pr.domain] ?? 0) + "%", pr.share_of_voice?.weighted ? "of all clicks, weighted by searches" : "of all clicks")}${kpi("Avg. position", s.avg_position ?? "—")}${kpi("Top 3", s.top3, `of ${s.tracked}`)}${kpi("Top 10", s.top10)}${kpi("Ranking", s.top100)}${pr.keywords.some((k) => k.features) ? kpi("SERP features", s.features_held, "you appear in") : ""}</div>
     <div class="grid g2"><div class="card"><h2>Average position over time</h2><div class="chart-box" style="height:200px"><canvas id="avgChart"></canvas></div></div>
@@ -2213,7 +2214,7 @@ views.alerts = async () => {
     ${r.items.length ? `<button class="btn secondary small" id="clrA">Clear all</button>` : ""}</div>
     <div class="card section">${r.items.length ? r.items.map((a) => `<div class="list-row" style="align-items:flex-start;${a.is_read ? "" : "background:var(--blue-2);border-radius:8px;padding-left:10px"}"><span style="font-size:20px">${ALERT_ICON[a.kind] || "🔔"}</span>
       <div class="grow"><a href="${esc(a.link || "#/alerts")}"><b>${esc(a.title)}</b></a><div style="font-size:13px;white-space:pre-line;color:var(--ink-2);margin-top:2px">${esc(a.body)}</div><div class="muted" style="font-size:11px;margin-top:4px">${new Date(a.ts * 1000).toLocaleString()}</div></div></div>`).join("")
-      : '<div class="empty">No alerts yet. RankScope checks your rankings daily and your watched pages on schedule, and tells you here when something changes.</div>'}</div>`;
+      : `<div class="empty">No alerts yet. RankScope checks your rankings ${rankEvery()} and your watched pages on schedule, and tells you here when something changes.</div>`}</div>`;
   if ($("#clrA")) $("#clrA").onclick = async () => { if (confirm("Delete all alerts?")) { await api("/api/alerts", { method: "DELETE" }); views.alerts(); refreshBell(); } };
   if (r.unread) { await api("/api/alerts/read", { method: "POST" }); refreshBell(); }
 };

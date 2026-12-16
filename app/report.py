@@ -3,7 +3,7 @@ import html as _h
 import json
 import time
 
-from . import db, free, google, notify
+from . import db, free, google, notify, rank
 
 
 def _ctr(pos: int) -> float:
@@ -17,8 +17,10 @@ def rankings(pid: int, days: int = 90) -> dict:
     since = time.time() - days * 86400
     kws = db.query("SELECT id, keyword, tags, volume FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (pid,))
     week_ago = time.time() - 7 * 86400
+    real = rank.real_only()
     for k in kws:
-        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack, source, features, held FROM rank_history WHERE keyword_id=? AND checked>? ORDER BY checked", (k["id"], since))
+        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack, source, features, held FROM rank_history "
+                        f"WHERE keyword_id=? AND checked>? AND {real} ORDER BY checked", (k["id"], since))
         last_f = next((h for h in reversed(hist) if h["features"] is not None), None)
         k["features"] = json.loads(last_f["features"]) if last_f else None
         k["held"] = json.loads(last_f["held"] or "[]") if last_f else None
@@ -40,7 +42,9 @@ def rankings(pid: int, days: int = 90) -> dict:
         k["best"] = min((h["position"] for h in hist if h["position"]), default=None)
         k["competitors"] = {}
         for c in comps:
-            row = db.query_one("SELECT position FROM competitor_ranks WHERE keyword_id=? AND domain=? ORDER BY checked DESC LIMIT 1", (k["id"], c))
+            row = db.query_one("SELECT position FROM competitor_ranks WHERE keyword_id=? AND domain=?"
+                               + ("" if real == "1" else f" AND checked IN (SELECT checked FROM rank_history WHERE keyword_id=competitor_ranks.keyword_id AND {real})")
+                               + " ORDER BY checked DESC LIMIT 1", (k["id"], c))
             k["competitors"][c] = row["position"] if row else None
     ranked = [k["position"] for k in kws if k["position"]]
     checked = [k["position"] for k in kws if k["history"]]  # None = checked but not found

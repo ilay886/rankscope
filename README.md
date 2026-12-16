@@ -29,7 +29,7 @@ WordPress changes are also pinged to Bing/Yandex via IndexNow.
 Paste your DataForSEO API login/password and every tool switches to real Google data: rankings (top 100 + AI Overviews),
 keyword ideas/volumes/difficulty/intent, competitor traffic & keywords, top pages, keyword gap, traffic history,
 Google Maps grid and (with their Backlinks subscription) backlinks for any site. Costs are logged per tool and a
-monthly limit stops paid requests (RankScope falls back to free data). Typical single site: about $3–10/month.
+monthly limit stops paid requests (RankScope falls back to free data; ranking checks, run weekly, wait for next month). Typical single site: about $3–10/month.
 
 ## Link Building (project → 🔗 Link Building)
 Finds real link opportunities (sites linking to competitors, unlinked mentions, resource & guest-post pages, local blogs),
