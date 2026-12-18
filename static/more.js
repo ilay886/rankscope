@@ -518,9 +518,13 @@ async function projectLinks(pr, el, p) {
     <div class="card"><div class="card-head"><div class="tabs" style="margin:0;border:0">${[["todo", "To do"], ["contacted", "Waiting"], ["won", "Won"], ["all", "All"]].map(([k, l]) => `<a class="tab ${k === f ? "active" : ""}" href="#/project?id=${pr.id}&tab=links&lf=${k}">${l}</a>`).join("")}</div>
       <div style="display:flex;gap:6px"><button class="btn secondary small" id="lkAdd">+ Add a site</button><button class="btn secondary small" id="lkVer">Check for new links</button><button class="btn small" id="lkFind">🔎 Find link opportunities</button></div></div>
       <div class="auto-box"><div class="grow"><b>🤖 Auto outreach</b> <span class="chip ${d.auto.on ? "transactional" : ""}">${d.auto.on ? "On" : "Off"}</span>
-          <div class="muted" style="font-size:12px;margin-top:2px">Every day RankScope finds sites, writes a personal email with AI and sends it from your <a href="#/outreach">outreach Gmail accounts</a> (taking turns), plus one follow-up after 5 days. Skips directories and competing businesses. Stops when someone replies.${d.auto.last ? " Last run " + ago(d.auto.last) + "." : ""}</div></div>
+          <div class="muted" style="font-size:12px;margin-top:2px">Every day RankScope finds sites, writes a personal email with AI and sends it from the email chosen under Send from, plus one follow-up after 5 days. Skips directories and competing businesses. Stops when someone replies.${d.auto.last ? " Last run " + ago(d.auto.last) + "." : ""}</div></div>
+        <label style="font-size:12px;display:flex;gap:4px;align-items:center;min-width:0;max-width:100%">Send from <select id="lkFrom" style="min-width:0;max-width:100%;flex:1">${d.accounts.length > 1 || !d.accounts.length ? `<option value="">${d.accounts.length ? "Choose an email…" : "No email yet"}</option>` : ""}${d.accounts.map((a) => `<option value="${esc(a)}" ${a === d.sender || (d.accounts.length === 1 && !d.sender) ? "selected" : ""}>${esc(a)}</option>`).join("")}${d.admin ? '<option value="+">+ Add another email…</option>' : ""}</select></label>
         <select id="lkDaily">${[3, 5, 10].map((n) => `<option value="${n}" ${n === d.auto.daily ? "selected" : ""}>${n} emails / day</option>`).join("")}</select>
         <button class="btn small ${d.auto.on ? "secondary" : ""}" id="lkAuto">${d.auto.on ? "Turn off" : "Turn on"}</button>${d.auto.on ? '<button class="btn secondary small" id="lkAutoRun">Run now</button>' : ""}</div>
+      <div id="lkAddMail" class="card" style="display:none;margin:0 0 10px"><b style="font-size:13px">Add another email to send from</b>
+        <p class="muted" style="font-size:12px;margin:2px 0 6px">A Gmail address and its 16-letter <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App Password</a> (not the normal password). RankScope checks it with Gmail before saving.</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><input type="text" id="lkMailE" placeholder="name@gmail.com" style="flex:1;min-width:170px" autocomplete="off"><input type="password" id="lkMailP" placeholder="its 16-letter App Password" style="flex:1;min-width:170px" autocomplete="new-password"><button type="button" class="btn small" id="lkMailSave">Add</button><button type="button" class="btn secondary small" id="lkMailX">Cancel</button></div></div>
       <div id="lkMsg"></div>${d.followups.length ? `<div class="vol-note card" style="margin:0 0 10px">⏰ ${d.followups.length} contacted site${d.followups.length > 1 ? "s haven't" : " hasn't"} answered in 5+ days — a short follow-up often gets the link.</div>` : ""}
       <div id="lkList"></div>
       ${srcNote("White-hat only: RankScope finds real sites and helps you ask them personally. It never creates spam links (comments, link farms, paid links) — those get sites penalised by Google.")}</div>`;
@@ -551,9 +555,23 @@ async function projectLinks(pr, el, p) {
       } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = old; }
     }));
   });
+  $("#lkFrom").onchange = async (e) => {
+    if (e.target.value === "+") { e.target.value = d.sender; $("#lkAddMail").style.display = ""; $("#lkMailE").focus(); return; }
+    try { await api(`/api/projects/${pr.id}/links/sender`, { method: "POST", body: { sender: e.target.value } }); toast(e.target.value ? `${pr.domain} now sends from ${e.target.value}.` : "Saved."); d.sender = e.target.value; }
+    catch (err) { toast(err.message, true); e.target.value = d.sender; }
+  };
+  $("#lkMailX").onclick = () => { $("#lkAddMail").style.display = "none"; };
+  $("#lkMailSave").onclick = async () => {
+    const em = $("#lkMailE").value.trim(); $("#lkMailSave").disabled = true; $("#lkMailSave").textContent = "Checking with Gmail…";
+    try { await api("/api/email/accounts", { method: "POST", body: { email: em, password: $("#lkMailP").value } });
+      await api(`/api/projects/${pr.id}/links/sender`, { method: "POST", body: { sender: em } }); toast(`Connected. ${pr.domain} now sends from ${em}.`); projectLinks(pr, el, p); }
+    catch (err) { toast(err.message, true); $("#lkMailSave").disabled = false; $("#lkMailSave").textContent = "Add"; }
+  };
   $("#lkAuto").onclick = async () => {
-    if (!d.auto.on && !confirm(`Turn on Auto outreach? RankScope will send up to ${$("#lkDaily").value} outreach emails a day from your Gmail, written by AI, without asking each time. You can turn it off anytime.`)) return;
-    try { await api(`/api/projects/${pr.id}/links/auto`, { method: "POST", body: { enabled: !d.auto.on, daily: Number($("#lkDaily").value) } }); toast(d.auto.on ? "Auto outreach is off." : "Auto outreach is on — first emails go out within the hour."); }
+    const from = $("#lkFrom").value;
+    if (!d.auto.on && (!from || from === "+")) { toast("Choose which email this site sends from first.", true); return; }
+    if (!d.auto.on && !confirm(`Turn on Auto outreach? RankScope will send up to ${$("#lkDaily").value} outreach emails a day from ${from}, written by AI, without asking each time. You can turn it off anytime.`)) return;
+    try { await api(`/api/projects/${pr.id}/links/auto`, { method: "POST", body: { enabled: !d.auto.on, daily: Number($("#lkDaily").value), ...(d.auto.on ? {} : { sender: from }) } }); toast(d.auto.on ? "Auto outreach is off." : "Auto outreach is on — first emails go out within the hour."); }
     catch (e) { toast(e.message, true); }
     projectLinks(pr, el, p);
   };

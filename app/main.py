@@ -3793,9 +3793,10 @@ def links_list(pid: int, user=User):
     counts = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    p = db.query_one("SELECT link_auto, link_auto_daily, link_auto_last FROM projects WHERE id=?", (pid,))
+    p = db.query_one("SELECT link_auto, link_auto_daily, link_auto_last, link_sender FROM projects WHERE id=?", (pid,))
     return {"items": rows, "counts": counts, "types": links.TYPES, "email": not outreach._problem(), "sent_today": links.sent_today(pid),
             "auto": {"on": bool(p["link_auto"]), "daily": p["link_auto_daily"], "last": p["link_auto_last"]},
+            "sender": p["link_sender"] or "", "accounts": [a["email"] for a in outreach.list_accounts()], "admin": bool(user.get("is_admin")),
             "cap": links.DAILY_SEND_CAP, "followups": [r["id"] for r in links.followups_due(pid)], "ai": ai.ready()}
 
 
@@ -3814,6 +3815,11 @@ async def links_find(pid: int, user=User):
 class AutoIn(BaseModel):
     enabled: bool
     daily: int = Field(5, ge=1, le=10)
+    sender: str | None = None  # None keeps the current one, "" = any account
+
+
+class SenderIn(BaseModel):
+    sender: str = ""
 
 
 @app.post("/api/projects/{pid}/links/auto")
@@ -3823,7 +3829,27 @@ def links_auto(pid: int, body: AutoIn, user=User):
         raise HTTPException(400, "Add a Gmail account to send from first: Link building → Outreach → Sending accounts.")
     if body.enabled and not ai.ready():
         raise HTTPException(400, "Turn on the free AI first (Settings → AI assistant).")
+    if body.sender is not None:
+        _set_sender(pid, body.sender, user)
+    if body.enabled and len(outreach.accounts()) > 1 and not db.query_one("SELECT link_sender FROM projects WHERE id=?", (pid,))["link_sender"]:
+        raise HTTPException(400, "Choose which email this site sends from first (Send from).")
     db.execute("UPDATE projects SET link_auto=?, link_auto_daily=? WHERE id=?", (int(body.enabled), body.daily, pid))
+    return {"ok": True}
+
+
+def _set_sender(pid: int, sender: str, user: dict) -> None:
+    sender = (sender or "").strip().lower()
+    if sender and sender not in {a["email"].lower() for a in outreach.accounts()}:
+        raise HTTPException(400, "That email isn't connected. Add it first.")
+    _admin(user)  # it sends from the owner's Gmail
+    db.execute("UPDATE projects SET link_sender=? WHERE id=?", (sender or None, pid))
+
+
+@app.post("/api/projects/{pid}/links/sender")
+def links_sender(pid: int, body: SenderIn, user=User):
+    """Which outreach Gmail this site's link emails go out from."""
+    _own("projects", pid, user)
+    _set_sender(pid, body.sender, user)
     return {"ok": True}
 
 

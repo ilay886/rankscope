@@ -53,7 +53,8 @@ def run_due() -> None:
             except Exception as e:  # noqa: BLE001
                 db.execute("UPDATE projects SET last_ai_check=? WHERE id=?", (now, p["id"]))
                 print(f"[ai visibility] {p['domain']}: {e}")
-    if ai.ready() and notify.email_enabled():
+    from . import outreach
+    if ai.ready() and not outreach._problem():
         for p in db.query("SELECT * FROM projects WHERE link_auto=1 AND (link_auto_last IS NULL OR link_auto_last < ?)", (now - 20 * 3600,)):
             u = db.query_one("SELECT * FROM users WHERE id=?", (p["user_id"],))
             try:

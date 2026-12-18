@@ -310,10 +310,12 @@ def _sent_by(email_: str, main: bool) -> int:
                         (email_, day, email_, day, email_, day))["n"]
 
 
-def pick_account(prefer: str | None = None) -> dict | None:
-    """A working account that still has room today: `prefer` (the one that sent the first email) if it can, else the least used."""
+def pick_account(prefer: str | None = None, only: str | None = None) -> dict | None:
+    """A working account that still has room today: `prefer` (the one that sent the first email) if it can, else the least used.
+    `only`: the site sends from this one account and no other."""
     limit = auto_settings()["daily"]
-    ok = [a for a in accounts() if not a["error"] and _sent_by(a["email"], a["main"]) < limit]
+    ok = [a for a in accounts() if not a["error"] and _sent_by(a["email"], a["main"]) < limit
+          and (not only or a["email"].lower() == only.lower())]
     if prefer:
         same = next((a for a in ok if a["email"].lower() == prefer.lower()), None)
         if same:

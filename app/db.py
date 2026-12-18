@@ -314,6 +314,7 @@ MIGRATIONS = [
     ("projects", "link_auto_daily", "INTEGER NOT NULL DEFAULT 5"),
     ("projects", "link_auto_last", "REAL"),
     ("projects", "link_auto_found", "REAL"),
+    ("projects", "link_sender", "TEXT"),  # the Gmail this site's outreach goes out from
     ("rank_history", "aio", "INTEGER"),
     ("rank_history", "aio_cited", "INTEGER"),
     ("projects", "brand", "TEXT"),

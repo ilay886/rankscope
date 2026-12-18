@@ -207,9 +207,15 @@ def send(prospect_id: int, user: dict) -> None:
     if sent_today(pr["project_id"]) >= DAILY_SEND_CAP:
         raise ValueError(f"Daily limit reached ({DAILY_SEND_CAP} emails) — sending more looks like spam to Gmail. Continue tomorrow.")
     followup = pr["sent_at"] is not None
-    acct = outreach.pick_account(pr.get("sender") if followup else None)
+    only = (db.query_one("SELECT link_sender FROM projects WHERE id=?", (pr["project_id"],)) or {}).get("link_sender")
+    if only and not any(a["email"].lower() == only.lower() for a in outreach.accounts()):
+        raise ValueError(f"{only} isn't connected any more. Add it again, or choose another email under Send from.")
+    if not only and len(outreach.accounts()) > 1:
+        raise ValueError("Several emails are connected: choose which one this site sends from (Send from), so one company never emails for another.")
+    acct = outreach.pick_account(pr.get("sender") if followup else None, only)
     if not acct:
-        raise ValueError("Daily limit reached on every sending account. Continue tomorrow, or add another account on the Outreach page.")
+        raise ValueError(f"Daily limit reached on {only}. Continue tomorrow, or add another email." if only else
+                         "Daily limit reached on every sending account. Continue tomorrow, or add another account on the Outreach page.")
     thread = pr.get("message_id") if followup and (pr.get("sender") or "").lower() == acct["email"].lower() else None
     mid = outreach.send_mail(acct, pr["email"], pr["subject"] or "Quick question", pr["body"].rstrip() + footer(pr["project_id"]), thread,
                              user.get("name") or "")
