@@ -101,4 +101,6 @@ Saved passwords, API keys and Google/website logins are encrypted with the key i
 Install it as an app: on a phone open the address in Chrome (Android: menu → **Add to Home screen**) or Safari
 (iPhone: Share → **Add to Home Screen**); on a computer click the install icon in Chrome's address bar.
 
+Two-step sign-in (a code from a phone app) is turned on per person in **Settings → Two-step sign-in**. Lost the phone and the backup codes? The same script below turns it off.
+
 Forgot the owner password on the server: Render → service → **Shell** → `python -m app.reset_password`.

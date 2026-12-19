@@ -16,7 +16,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
+from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech, twostep
 from .auth import current_user
 from . import web
 
@@ -72,6 +72,27 @@ app = FastAPI(title="RankScope", lifespan=lifespan, docs_url=None if _online els
               redoc_url=None, openapi_url=None if _online else "/openapi.json")
 
 
+# What the pages may load. Scripts: only RankScope's own files (no inline scripts or onclick="" attributes,
+# so injected text can never run as code). Styles: own files, Google Fonts, and style="" attributes (used all
+# over the pages). Pictures: anywhere (map tiles, site logos, previews). Requests: only back to RankScope.
+CSP = "; ".join([
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https: http:",
+    "media-src 'self' data: blob:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "frame-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
@@ -79,6 +100,9 @@ async def security_headers(request: Request, call_next):
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "same-origin")
+    h.setdefault("Permissions-Policy", "camera=(), microphone=(), payment=(), usb=()")
+    if request.url.path not in ("/docs", "/docs/oauth2-redirect"):  # the local-only API docs page loads its own scripts
+        h.setdefault("Content-Security-Policy", CSP)
     if config.SECURE_COOKIES:
         h.setdefault("Strict-Transport-Security", "max-age=31536000")
     if request.url.path.startswith("/api/"):
@@ -109,6 +133,7 @@ class _SavedAt:
 
 app.add_middleware(_SavedAt)
 web.install(app)  # gzip, see app/web.py
+app.include_router(twostep.router)
 User = Depends(current_user)
 
 # Tools that live in their own files, each with its own routes: keyword gap, weekly ranking alerts, content ideas, wins and losses.
@@ -174,6 +199,7 @@ class SignupIn(BaseModel):
 class LoginIn(BaseModel):
     email: str
     password: str
+    code: str = ""  # two-step sign-in: the 6-digit code from the app, or a backup code
 
 
 def _set_cookie(resp: Response, token: str) -> None:
@@ -217,6 +243,9 @@ def login(body: LoginIn, request: Request, response: Response):
     if not u:
         time.sleep(0.5)
         raise HTTPException(400, "Wrong email or password")
+    ask = twostep.check_login(u, body.code)
+    if ask:  # the password was right; now the page asks for the code
+        return ask
     _set_cookie(response, auth.create_session(u["id"]))
     return {"ok": True}
 
@@ -289,7 +318,7 @@ def list_users(user=User):
     _admin(user)
     rows = db.query("SELECT id, email, name, is_admin, created, last_login, team_id FROM users WHERE id=? OR team_id=? ORDER BY created",
                     (user["id"], user["id"]))
-    for r in rows:
+    for r in twostep.mark(rows):
         r["role"] = "owner" if r["id"] == user["id"] else "member"
     inv = db.query("SELECT email, created, expires FROM invites WHERE team_id=? AND expires>? ORDER BY created DESC",
                    (user["id"], time.time()))

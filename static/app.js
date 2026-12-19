@@ -44,38 +44,59 @@ function api(path, opts = {}) {
   if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
   const isGet = !o.method || o.method === "GET";
   if (isGet) return apiSend(path, o, true);
-  const key = `${o.method} ${path} ${o.body || ""}`;
+  const key = `${navSeq} ${o.method} ${path} ${o.body || ""}`;
   if (inflight.has(key)) return inflight.get(key);
-  const pr = apiSend(path, o, false).finally(() => inflight.delete(key));
+  const pr = apiSend(path, o, false, key).finally(() => inflight.delete(key));
   inflight.set(key, pr);
   return pr;
 }
-async function apiSend(path, o, isGet) {
+let apiBusy = 0;  // requests on their way right now
+// An answer that arrives after you left its page is dropped here: the code that asked never continues, so it
+// can't draw over the page you are on now. (Pass { keep: true } for a request that several pages share.)
+function gone(key) { if (key) inflight.delete(key); return new Promise(() => {}); }
+async function apiSend(path, o, isGet, key) {
   const seq = navSeq;
-  const r = await fetch(path, o);
-  let data = null;
-  try { data = await r.json(); } catch {}
-  if (seq !== navSeq && (isGet || r.ok)) throw new Error("__stale__");  // a save still went through; only its old page is gone
-  if (r.status === 401 && !path.startsWith("/api/auth")) { showAuth(); throw new Error("Please log in"); }
+  const left = () => seq !== navSeq && !o.keep;
+  let r, data = null;
+  apiBusy++;
+  try { r = await fetch(path, o); try { data = await r.json(); } catch {} }
+  catch (e) {
+    if (!left()) throw e;
+    if (!isGet) toast("A change on the page you left was not saved. Check your connection and try again.", true);
+    return gone(key);
+  } finally { apiBusy--; }
+  if (r.status === 401 && !path.startsWith("/api/auth")) { showAuth(); if (left()) return gone(key); throw new Error("Please log in"); }
   if (!r.ok) {
     let d = data?.detail;
     if (Array.isArray(d)) d = d.map((x) => x.msg).join("; ");
-    throw new Error(d || `Request failed (${r.status})`);
+    d = d || `Request failed (${r.status})`;
+    if (!left()) throw new Error(d);
+    if (!isGet) toast(d, true);  // a save from the page you left failed: say so, but leave this page alone
+    return gone(key);
   }
+  if (!isGet) document.dispatchEvent(new CustomEvent("rs:saved"));  // safety.js: typed text was sent
+  if (left()) return gone(key);
   const saved = Number(r.headers.get("X-Saved-At"));
-  if (isGet && saved) savedNote(saved);
+  if (saved) savedNote(saved);
   return data;
 }
 
 // Results that came from RankScope's saved copy (to save DataForSEO credit) say how old they are.
+let savedAge = null;  // { seq, ts }: the oldest saved result on the page that is open now
 function savedNote(ts) {
-  if (Date.now() / 1000 - ts < 3600) return;
+  if (ts && Date.now() / 1000 - ts < 3600) return;
+  if (ts && !(savedAge && savedAge.seq === navSeq && savedAge.ts <= ts)) savedAge = { seq: navSeq, ts };  // keep the oldest
+  const a = savedAge && savedAge.seq === navSeq ? savedAge : null;
   let n = $("#savedNote");
-  if (n && Number(n.dataset.seq) === navSeq && Number(n.dataset.ts) <= ts) return;  // already showing an older one
+  if (!a) { if (n) n.remove(); return; }
   if (!n || !view.contains(n)) { n = document.createElement("div"); n.id = "savedNote"; n.className = "saved-note"; view.prepend(n); }
-  n.dataset.seq = navSeq; n.dataset.ts = ts;
-  n.textContent = `Showing saved results from ${ago(ts)}. New data is fetched automatically when they expire.`;
+  const text = `Showing saved results from ${ago(a.ts)}. New data is fetched automatically when they expire.`;
+  if (n.textContent !== text) n.textContent = text;
 }
+// Pages often redraw themselves after the answer arrives, which used to wipe the note: put it back.
+new MutationObserver(() => { if (savedAge && savedAge.seq === navSeq && !$("#savedNote")) savedNote(0); }).observe(view, { childList: true });
+// A new search on the same page starts with a clean note.
+view.addEventListener("submit", () => { savedAge = null; const n = $("#savedNote"); if (n) n.remove(); }, true);
 
 // A button that was clicked, so it can be switched back on if its request fails without its own error handling.
 let lastBtn = null;
@@ -2549,6 +2570,8 @@ async function showAuth(mode) {
       <input type="email" id="aEmail" placeholder="Email" autocomplete="${signup ? "email" : "username"}" required>
       <input type="password" id="aPw" placeholder="Password${signup ? " (8+ characters)" : ""}" autocomplete="${signup ? "new-password" : "current-password"}" required>
       ${st.setup_locked ? `<input type="password" id="aCode" placeholder="Setup code (from your server settings)" autocomplete="off" required>` : ""}
+      <div id="aStep" class="hidden"><p class="muted" style="margin:0 0 8px;font-size:13px">Open the authenticator app on your phone and type the 6-digit code. No phone? Type one of your backup codes.</p>
+        <input type="text" id="aCode2" placeholder="6-digit code" autocomplete="one-time-code" inputmode="text" maxlength="20" style="width:100%"></div>
       <div id="aErr" class="error-box hidden" style="margin:0"></div>
       <button class="btn">${signup ? "Create account" : "Log in"}</button>
     </form>
@@ -2562,8 +2585,13 @@ async function showAuth(mode) {
     const body = { email: $("#aEmail").value, password: $("#aPw").value };
     if (signup) body.name = $("#aName").value;
     if ($("#aCode")) body.setup_code = $("#aCode").value;
+    if (!$("#aStep").classList.contains("hidden")) body.code = $("#aCode2").value.trim();
     try {
-      await api(`/api/auth/${signup ? "signup" : "login"}`, { method: "POST", body });
+      const r = await api(`/api/auth/${signup ? "signup" : "login"}`, { method: "POST", body });
+      if (r && r.two_step) {  // password was right: now the code from the phone
+        $("#aErr").classList.add("hidden"); $("#aStep").classList.remove("hidden"); $("#aCode2").focus();
+        return;
+      }
       start();
     } catch (err) { $("#aErr").textContent = err.message; $("#aErr").classList.remove("hidden"); }
   };
