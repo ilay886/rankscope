@@ -18,9 +18,19 @@ def rankings(pid: int, days: int = 90) -> dict:
     kws = db.query("SELECT id, keyword, tags, volume FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (pid,))
     week_ago = time.time() - 7 * 86400
     real = rank.real_only()
+    # Speed: one query for every keyword's history and one per competitor, instead of several per keyword
+    # (Home and the project list call this for each project).
+    hist_by: dict[int, list] = {}
+    for h in db.query("SELECT keyword_id, checked, position, url, aio, aio_cited, pack, source, features, held FROM rank_history "
+                      "WHERE keyword_id IN (SELECT id FROM tracked_keywords WHERE project_id=?) "
+                      f"AND checked>? AND {real} ORDER BY keyword_id, checked", (pid, since)):
+        hist_by.setdefault(h.pop("keyword_id"), []).append(h)
+    comp_pos = {c: {r["id"]: r["position"] for r in db.query(
+        "SELECT k.id, (SELECT position FROM competitor_ranks WHERE keyword_id=k.id AND domain=?"
+        + ("" if real == "1" else f" AND checked IN (SELECT checked FROM rank_history WHERE keyword_id=competitor_ranks.keyword_id AND {real})")
+        + " ORDER BY checked DESC LIMIT 1) position FROM tracked_keywords k WHERE k.project_id=?", (c, pid))} for c in comps}
     for k in kws:
-        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack, source, features, held FROM rank_history "
-                        f"WHERE keyword_id=? AND checked>? AND {real} ORDER BY checked", (k["id"], since))
+        hist = hist_by.get(k["id"], [])
         last_f = next((h for h in reversed(hist) if h["features"] is not None), None)
         k["features"] = json.loads(last_f["features"]) if last_f else None
         k["held"] = json.loads(last_f["held"] or "[]") if last_f else None
@@ -42,10 +52,7 @@ def rankings(pid: int, days: int = 90) -> dict:
         k["best"] = min((h["position"] for h in hist if h["position"]), default=None)
         k["competitors"] = {}
         for c in comps:
-            row = db.query_one("SELECT position FROM competitor_ranks WHERE keyword_id=? AND domain=?"
-                               + ("" if real == "1" else f" AND checked IN (SELECT checked FROM rank_history WHERE keyword_id=competitor_ranks.keyword_id AND {real})")
-                               + " ORDER BY checked DESC LIMIT 1", (k["id"], c))
-            k["competitors"][c] = row["position"] if row else None
+            k["competitors"][c] = comp_pos[c].get(k["id"])
     ranked = [k["position"] for k in kws if k["position"]]
     checked = [k["position"] for k in kws if k["history"]]  # None = checked but not found
 
@@ -103,6 +110,23 @@ def rankings(pid: int, days: int = 90) -> dict:
         "tracked": len(kws), "top3": sum(1 for x in ranked if x <= 3), "top10": sum(1 for x in ranked if x <= 10),
         "top100": len(ranked), "avg_position": avg(checked) if ranked else None,
         "visibility": vis(ranked, len(kws)), "features_held": sum(len(k["held"] or []) for k in kws)}}
+
+
+def quick_stats(pid: int, days: int = 30) -> dict:
+    """The four numbers Home and the project list show for a project, the same as rankings(pid, days)["stats"]
+    gives, but read with one small query (each keyword's newest position) instead of the whole history.
+    tests/rs_test_speed.py checks the two stay equal."""
+    real = rank.real_only()
+    since = time.time() - days * 86400
+    rows = db.query(
+        f"SELECT (SELECT COUNT(*) FROM rank_history WHERE keyword_id=k.id AND checked>? AND {real}) n, "
+        f"(SELECT position FROM rank_history WHERE keyword_id=k.id AND checked>? AND {real} ORDER BY checked DESC, id DESC LIMIT 1) position "
+        "FROM tracked_keywords k WHERE k.project_id=?", (since, since, pid))
+    ranked = [r["position"] for r in rows if r["position"]]
+    checked = [r["position"] for r in rows if r["n"]]
+    return {"tracked": len(rows), "top10": sum(1 for x in ranked if x <= 10),
+            "avg_position": round(sum(x or 100 for x in checked) / len(checked), 1) if ranked else None,
+            "visibility": round(sum(_ctr(x) for x in ranked) / max(1, len(rows)) / 0.28 * 100, 1) if rows else 0}
 
 
 def dashboard(pid: int, user: dict) -> dict:

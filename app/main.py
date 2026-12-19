@@ -18,6 +18,7 @@ from collections import Counter
 from . import htmlclean, netsafe
 from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
 from .auth import current_user
+from . import web
 
 LOCATIONS = [
     {"code": 2840, "gl": "us", "name": "United States", "lang": "en"},
@@ -107,6 +108,7 @@ class _SavedAt:
 
 
 app.add_middleware(_SavedAt)
+web.install(app)  # gzip, see app/web.py
 User = Depends(current_user)
 
 
@@ -458,7 +460,7 @@ def home(user=User):
     uid = user["id"]
     projects = db.query("SELECT * FROM projects WHERE user_id=? ORDER BY created DESC LIMIT 6", (uid,))
     for p in projects:
-        st = report.rankings(p["id"], 30)["stats"]
+        st = report.quick_stats(p["id"], 30)
         p.update({"keyword_count": st["tracked"], "top10": st["top10"], "avg_position": st["avg_position"], "visibility": st["visibility"]})
     audits = db.query("SELECT id, start_url, status, created, pages_crawled, health_score FROM audits "
                       "WHERE user_id=? ORDER BY created DESC LIMIT 5", (uid,))
@@ -1009,7 +1011,7 @@ def _comp_list(values: list[str], own: str) -> list[str]:
 def list_projects(user=User):
     projects = db.query("SELECT * FROM projects WHERE user_id=? ORDER BY created DESC", (user["id"],))
     for p in projects:
-        r = report.rankings(p["id"], 30)
+        r = {"stats": report.quick_stats(p["id"], 30)}
         p.update({"keyword_count": r["stats"]["tracked"], "top10": r["stats"]["top10"], "avg_position": r["stats"]["avg_position"],
                   "visibility": r["stats"]["visibility"], "checking": rank.is_checking(p["id"]),
                   "competitors": json.loads(p.get("competitors") or "[]"),
@@ -2780,7 +2782,7 @@ async def local_performance(bid: int, days: int = Query(90, ge=14, le=540), refr
 # ---- frontend ---------------------------------------------------------------------
 
 STATIC = config.BASE_DIR / "static"
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/static", web.Static(directory=STATIC), name="static")
 
 
 # ---- AI assistant -----------------------------------------------------------------
@@ -3984,7 +3986,7 @@ async def geo_llms(pid: int, user=User):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    return web.index(STATIC)
 
 
 @app.get("/manifest.webmanifest")

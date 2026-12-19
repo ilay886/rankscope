@@ -736,11 +736,12 @@ async function reviewsTab(b, el, p) {
   more();
   el.querySelectorAll("[data-copy]").forEach((x) => (x.onclick = () => copyText(x.dataset.copy)));
   el.querySelectorAll("[data-copyfrom]").forEach((x) => (x.onclick = () => copyText($("#" + x.dataset.copyfrom).value)));
-  if (window.qrcode) {
+  rsLib("qrcode").then(() => {  // the QR library is loaded only here (lazy.js)
+    if (!window.qrcode || !$("#qr")) return;
     const q = qrcode(0, "M"); q.addData("https://experts-crm.netlify.app/f.html?s=shmbnaobr&k=8604202e139d06023b8e3d04"); q.make();
     $("#qr").innerHTML = q.createImgTag(5, 8);
     $("#qrdl").onclick = () => { const a = document.createElement("a"); a.href = q.createDataURL(10, 16); a.download = `${b.title}-review-qr.gif`; a.click(); };
-  }
+  }).catch(() => {});
   if (r.trend.length) charts.push(new Chart($("#rt"), {
     data: { labels: r.trend.map((t) => t.month), datasets: [
       { type: "line", label: "Avg rating", data: r.trend.map((t) => t.avg), borderColor: "#f5a623", yAxisID: "y", tension: .3 },
@@ -1696,6 +1697,8 @@ async function mapTab(b, el, p) {
     <div class="card section"><h2>Who outranks you most often</h2>${s.competitors.length ? `<table>${s.competitors.map(([id, c], i) => `<tr><td>${mapsLink(id, "Competitor " + (i + 1) + " — open on Google Maps ↗")}</td><td class="num">in the top 3 at <b>${c}</b> of ${s.points.length} points</td></tr>`).join("")}</table>` : '<p class="muted">No data</p>'}</div>`;
   $("#delS").onclick = async () => { await api(`/api/local/businesses/${b.id}/scans/${sid}`, { method: "DELETE" }); location.hash = `#/local?id=${b.id}&tab=map`; };
   if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+  try { await rsLib("leaflet"); } catch {}  // the map library is loaded only here (lazy.js)
+  if (!$("#map")) return;
   if (!window.L) { $("#map").innerHTML = `<div class="empty">Map library didn't load.</div>`; return; }
   leafletMap = L.map("map", { scrollWheelZoom: false });
   // OpenStreetMap refuses tile requests without a Referer, and RankScope's pages send none by default

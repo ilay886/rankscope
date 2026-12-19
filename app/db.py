@@ -357,6 +357,18 @@ MIGRATIONS = [
 ]
 
 
+# Indexes for the lists Home and the project pages read on every visit (made after MIGRATIONS:
+# some of these columns are added there).
+INDEXES = [
+    ("idx_projects_user", "projects(user_id, created)"),
+    ("idx_audits_user", "audits(user_id, created)"),
+    ("idx_searches_user", "searches(user_id, ts)"),
+    ("idx_keyword_lists_user", "keyword_lists(user_id)"),
+    ("idx_alerts_unread", "alerts(user_id, is_read)"),
+    ("idx_alerts_project", "alerts(project_id, is_read)"),
+]
+
+
 def close() -> None:
     """Close the database (used before replacing the file with a restored backup)."""
     global _conn
@@ -391,6 +403,8 @@ def conn() -> sqlite3.Connection:
                 cols = {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
                     _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            for name, on in INDEXES:
+                _conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {on}")
             _conn.commit()
         return _conn
 
