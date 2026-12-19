@@ -237,6 +237,12 @@ def cannibalization(project: dict, uid: int | None, days: int = 30) -> list[dict
 
 
 def _drop_alerts(project, kws, before, after):
+    try:  # the weekly ranking digest (rankalerts.py) reports these changes when it is on, so they aren't sent twice
+        from . import rankalerts
+        if rankalerts.replaces_instant(project["id"]):
+            return
+    except Exception as e:  # noqa: BLE001
+        print(f"[rank alerts] {e}")
     drops, gains = [], []
     names = {k["id"]: k["keyword"] for k in kws}
     for kid, (new, new_src) in after.items():
