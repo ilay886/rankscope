@@ -335,6 +335,7 @@ MIGRATIONS = [
     ("users", "email_alerts", "INTEGER NOT NULL DEFAULT 1"),
     ("users", "team_id", "INTEGER"),
     ("projects", "rank_area", "TEXT"),
+    ("projects", "rank_note", "TEXT"),  # JSON: what went wrong in the last ranking check {ts, checked, total, errors}
     ("rank_history", "pack", "INTEGER"),
     ("rank_history", "source", "TEXT"),  # google | gsc | web: positions from different sources aren't compared
     ("users", "last_login", "REAL"),
