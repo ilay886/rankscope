@@ -18,7 +18,7 @@ views.settings = async (p) => {
       <div id="tmList">${r.items.map((m) => `<div class="list-row"><span class="avatar" style="width:30px;height:30px;font-size:13px">${esc((m.name || m.email)[0].toUpperCase())}</span>
         <div class="grow"><b>${esc(m.name || m.email)}</b> <span class="chip ${m.role === "owner" ? "transactional" : ""}">${m.role === "owner" ? "Owner" : "Member"}</span>
           <div class="muted" style="font-size:12px">${esc(m.email)} · ${m.last_login ? "last login " + ago(m.last_login) : "hasn't logged in yet"}</div></div>
-        ${m.role === "member" ? `<button class="btn secondary small" data-pw="${m.id}">Set password</button><button class="btn danger small" data-rm="${m.id}" data-n="${esc(m.name || m.email)}">Remove</button>` : ""}</div>`).join("")}</div>
+        ${m.role === "member" ? `${m.two_step ? `<button class="btn secondary small" data-2s="${m.id}" data-n="${esc(m.name || m.email)}" title="For someone who lost their phone">Turn off two-step</button>` : ""}<button class="btn secondary small" data-pw="${m.id}">Set password</button><button class="btn danger small" data-rm="${m.id}" data-n="${esc(m.name || m.email)}">Remove</button>` : ""}</div>`).join("")}</div>
       <form id="tmInv" class="form-grid" style="max-width:none;margin-top:14px;grid-template-columns:1fr auto;align-items:end">
         <label>Invite someone (their email, optional)<input type="email" id="tmEmail" placeholder="name@example.com"></label>
         <div><button class="btn">Create invite link</button></div></form>
@@ -38,6 +38,10 @@ views.settings = async (p) => {
     card.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = async () => {
       if (!confirm(`Remove ${b.dataset.n} from your team? They'll be logged out right away.`)) return;
       try { await api(`/api/users/${b.dataset.rm}`, { method: "DELETE" }); draw(); } catch (err) { toast(err.message, true); }
+    }));
+    card.querySelectorAll("[data-2s]").forEach((b) => (b.onclick = async () => {
+      if (!confirm(`Turn off two-step sign-in for ${b.dataset.n}? They will log in with only their password until they turn it on again.`)) return;
+      try { await api(`/api/users/${b.dataset["2s"]}/two-step/off`, { method: "POST" }); toast("Two-step sign-in is off for them."); draw(); } catch (err) { toast(err.message, true); }
     }));
     card.querySelectorAll("[data-pw]").forEach((b) => (b.onclick = async () => {
       const pw = prompt("New password for this person (8+ characters). Tell it to them; they can change it in Settings.");
