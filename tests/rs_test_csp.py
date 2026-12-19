@@ -82,7 +82,7 @@ def main():
 
     handler = re.compile(r"""[\s"'`]on[a-z]{3,}\s*=\s*\\?["']""", re.I)     # onclick="…", onerror='…' inside markup
     js_link = re.compile(r"""(href|src|action)\s*=\s*\\?["']\s*javascript:(?!void 0\\?["'])""", re.I)  # "javascript:void 0" is a dead link the app's own click guard stops
-    ext_load = re.compile(r"""<(script|iframe|embed|object|link)\b[^>]*\b(src|href|data)\s*=\s*\\?["'](?!https://fonts\.googleapis\.com[/"'])(https?:)?//""", re.I)
+    ext_load = re.compile(r"""<(script|iframe|embed|object|link)\b[^>]*\b(src|href|data)\s*=\s*\\?["'](?!https://fonts\.(googleapis|gstatic)\.com[/"'])(https?:)?//""", re.I)
     ext_fetch = re.compile(r"""\b(fetch|EventSource|WebSocket|sendBeacon|importScripts|Worker)\(\s*["'`](https?:|wss?:)?//""")
     evals = re.compile(r"""\beval\(|new Function\(|set(Timeout|Interval)\(\s*["'`]""")
     files = [STATIC / "index.html", STATIC / "sw.js"] + sorted(p for p in STATIC.glob("*.js") if p.name not in VENDORED and p.name != "sw.js")
