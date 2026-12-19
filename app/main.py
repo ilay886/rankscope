@@ -604,6 +604,7 @@ def keyword_research(seed: str, location: int = DEF_LOC, language: str = DEF_LAN
 def serp(keyword: str, location: int = DEF_LOC, pages: int = Query(2, ge=1, le=3), area: str = "", user=User):
     _remember(user, "serp", keyword)
     area = _area(area, location)
+    warn = None
     if dfs.ready():
         try:
             r = dfs.serp(keyword.strip(), location, ai_overview=True, area=area)
@@ -612,7 +613,8 @@ def serp(keyword: str, location: int = DEF_LOC, pages: int = Query(2, ge=1, le=3
             if area:
                 raise HTTPException(400, str(e)) from e  # don't silently show country-wide results for a city search
             print(f"[dataforseo] {e}")
-    return {"items": freeweb.web_search(keyword.strip(), location, pages), "source": "DuckDuckGo (Bing index)"}
+            warn = f"These are not Google's results. Google couldn't be checked: {e}"
+    return {"items": freeweb.web_search(keyword.strip(), location, pages), "source": "DuckDuckGo (Bing index)", "warning": warn}
 
 
 # ---- domains (free, live) ------------------------------------------------------------
@@ -703,19 +705,21 @@ def domain_pages(domain: str, location: int = DEF_LOC, user=User):
     d = _domain(domain)
     _remember(user, "pages", d)
     site = _own_gsc(user, d)
+    warn = None
     if site:
         rep = google.gsc_report(user["id"], site, 28)
-        return {"domain": d, "source": "gsc", "items": rep["pages"]}
+        return {"domain": d, "source": "gsc", "items": rep["pages"], "start": rep["start"], "end": rep["end"]}
     if dfs.ready():
         try:
             return {"domain": d, "source": "google", "items": dfs.top_pages(d, location)}
         except dfs.DFSError as e:
             print(f"[dataforseo] {e}")
+            warn = f"Traffic estimates couldn't be loaded, so this is only the list of pages: {e}"
     pages = freeweb.sitemap_urls(d)
     if not pages:
         raise HTTPException(400, f"{d} doesn't publish a sitemap we could read, so its pages can't be listed.")
     pages.sort(key=lambda p: p.get("lastmod") or "", reverse=True)
-    return {"domain": d, "source": "sitemap", "items": [{**p, "topic": freeweb.topic_phrase(p["url"])} for p in pages]}
+    return {"domain": d, "source": "sitemap", "warning": warn, "items": [{**p, "topic": freeweb.topic_phrase(p["url"])} for p in pages]}
 
 
 class CompareIn(BaseModel):
@@ -853,14 +857,16 @@ def backlink_gap(body: LinkGapIn, user=User):
     if not comps:
         raise HTTPException(400, "Enter at least one competitor different from your domain")
     _remember(user, "linkgap", ",".join([you, *comps]))
+    warn = None
     if dfs.ready():
         try:
             items = dfs.link_gap(you, comps)
             return {"domain": you, "competitors": comps, "source": "backlinks", "items": [
                 {"domain": x["domain"], "rank": x["rank"], "pages": {c: f"https://{x['domain']}" for c in x["links_to"]}, "title": "", "url": f"https://{x['domain']}"}
-                for x in items]}
+                for x in items if x.get("domain")]}
         except dfs.DFSError as e:
             print(f"[dataforseo] {e}")
+            warn = f"The backlink database couldn't be read, so this list comes from a web search and is much shorter: {e}"
     mine = {r["domain"] for r in freeweb.mentions(you, body.location)}
     rows: dict[str, dict] = {}
     for c in comps:
@@ -870,7 +876,7 @@ def backlink_gap(body: LinkGapIn, user=User):
             row = rows.setdefault(r["domain"], {"domain": r["domain"], "pages": {}, "title": r["title"], "url": r["url"]})
             row["pages"][c] = r["url"]
     items = sorted(rows.values(), key=lambda r: -len(r["pages"]))
-    return {"domain": you, "competitors": comps, "items": items}
+    return {"domain": you, "competitors": comps, "items": items, "warning": warn}
 
 
 # ---- on-page checker --------------------------------------------------------------

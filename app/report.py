@@ -3,7 +3,22 @@ import html as _h
 import json
 import time
 
-from . import db, free, google, notify, rank
+from . import db, free, google, notify, rank, tz
+
+
+def _page_key(url: str) -> str:
+    """http/https, www and a trailing slash are the same page: count it once."""
+    u = (url or "").strip()
+    u = u.split("#", 1)[0]
+    low = u.lower()
+    for pre in ("https://", "http://"):
+        if low.startswith(pre):
+            u = u[len(pre):]
+            break
+    if u.lower().startswith("www."):
+        u = u[4:]
+    host, _, path = u.partition("/")
+    return host.lower() + "/" + path.rstrip("/")
 
 
 def _ctr(pos: int) -> float:
@@ -47,6 +62,10 @@ def rankings(pid: int, days: int = 90) -> dict:
         same = [h for h in hist if not src or not h["source"] or h["source"] == src]  # don't compare across data sources
         prev = same[-2]["position"] if len(same) > 1 else None
         k["change"] = (prev - k["position"]) if (prev and k["position"]) else None
+        # "new" = wasn't in the results at the check before and is now; "lost" = was there and is gone.
+        # Without this both showed as "no change".
+        k["previous"] = prev
+        k["status"] = None if len(same) < 2 else "new" if (k["position"] and not prev) else "lost" if (prev and not k["position"]) else None
         wk = [h for h in same if h["checked"] <= week_ago]
         k["week_change"] = (wk[-1]["position"] - k["position"]) if (wk and wk[-1]["position"] and k["position"]) else None
         k["best"] = min((h["position"] for h in hist if h["position"]), default=None)
@@ -70,10 +89,16 @@ def rankings(pid: int, days: int = 90) -> dict:
     daily: dict[str, dict] = {}
     for k in kws:
         for h in k["history"]:
-            d = time.strftime("%Y-%m-%d", time.localtime(h["checked"]))
+            d = tz.day(h["checked"])  # the business's day (New York), not the server's UTC day
             daily.setdefault(d, {})[k["id"]] = h["position"]
-    trend = [{"date": d, "avg": avg(list(v.values())) if any(v.values()) else None,
-              "visibility": vis(list(v.values()), len(v))} for d, v in sorted(daily.items())]
+    # A day when only some keywords were checked (new keywords added, or a check cut short by the spending limit)
+    # must not draw a jump: every other keyword keeps the last position it was seen at.
+    trend, known = [], {}
+    for d, v in sorted(daily.items()):
+        known.update(v)
+        vals = list(known.values())
+        trend.append({"date": d, "avg": avg(vals) if any(vals) else None, "visibility": vis(vals, len(vals)),
+                      "checked": len(v), "of": len(vals)})
 
     # Share of voice (Semrush-style): of all the clicks these searches get, roughly how many go to each site.
     # Each keyword is weighted by its monthly searches; without volumes every keyword counts the same.
@@ -96,7 +121,7 @@ def rankings(pid: int, days: int = 90) -> dict:
     pages: dict[str, dict] = {}
     for k in kws:
         if k["url"] and k["position"]:
-            e = pages.setdefault(k["url"], {"url": k["url"], "keywords": [], "volume": 0, "best": 100, "top10": 0})
+            e = pages.setdefault(_page_key(k["url"]), {"url": k["url"], "keywords": [], "volume": 0, "best": 100, "top10": 0})
             e["keywords"].append(k["keyword"])
             e["volume"] += k.get("volume") or 0
             e["best"] = min(e["best"], k["position"])
@@ -182,7 +207,7 @@ def weekly_report(pid: int, user: dict) -> dict:
                    for k in d["rankings"]["movers"])
     g = d["gsc"] if d["gsc"] and "totals" in d["gsc"] else None
     html = notify.wrap(
-        f"<h2 style='margin:0'>Weekly report · {_h.escape(str(p['name']))}</h2><p style='color:#5b6272'>{_h.escape(str(p['domain']))} · {time.strftime('%B %d, %Y')}</p>"
+        f"<h2 style='margin:0'>Weekly report · {_h.escape(str(p['name']))}</h2><p style='color:#5b6272'>{_h.escape(str(p['domain']))} · {tz.local().strftime('%B %d, %Y')}</p>"
         f"<table style='width:100%;border-collapse:collapse'><tr>"
         f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['visibility']}%</b><br><small>Visibility</small></td>"
         f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['top10']}</b><br><small>Keywords in top 10</small></td>"

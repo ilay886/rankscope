@@ -1012,7 +1012,7 @@ views.overview = async (p) => {
   try { r = await api(`/api/domain/overview?${qs({ domain: p.d, ...loc() })}`); } catch (e) { out.innerHTML = errorBox(e); return; }
   const pr = r.profile, g = r.gsc && !r.gsc.error ? r.gsc : null;
   out.innerHTML = `
-    ${g ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>${GLOGO} Your Google search performance (last 28 days)</h2><a href="#/gsc?site=${encodeURIComponent(g.site)}">Open Search Console →</a></div>
+    ${g ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>${GLOGO} From Google Search Console: real numbers, ${esc(g.start)} to ${esc(g.end)}</h2><a href="#/gsc?site=${encodeURIComponent(g.site)}">Open Search Console →</a></div>
       <div class="kpis">${kpi("Clicks", fmt(g.totals.clicks), "", true)}${kpi("Impressions", fmt(g.totals.impressions))}${kpi("Avg. position", g.totals.position)}${kpi("Keywords", num(g.queries.length) + (g.queries.length >= 50 ? "+" : ""), `${g.striking.length} almost on page 1`)}</div>
       <div class="chart-box" style="height:200px"><canvas id="oc"></canvas></div></div>`
       : r.gsc && r.gsc.error ? errorBox(r.gsc.error) : ""}
@@ -1107,9 +1107,9 @@ views.pages = async (p) => {
   $("#out").innerHTML = loading("Reading pages…");
   let r;
   try { r = await api(`/api/domain/pages?${qs({ domain: p.d, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
-  $("#out").innerHTML = `<div class="card">${r.source === "gsc" ? `<p style="margin-top:0">${GLOGO} Real clicks from your Google Search Console (last 28 days).</p>` : `<p class="muted" style="margin-top:0">${num(r.items.length)} pages from ${esc(r.domain)}'s sitemap. Use <a href="#/gap?d=${encodeURIComponent(r.domain)}">Content Gap</a> to see which of their topics you're missing.</p>`}<div id="t"></div></div>`;
+  $("#out").innerHTML = `${r.warning ? `<div class="error-box" style="margin-bottom:12px">${esc(r.warning)}</div>` : ""}<div class="card">${r.source === "gsc" ? `<p style="margin-top:0">${GLOGO} <b>From Google Search Console.</b> Real clicks, ${r.start && r.end ? `${esc(r.start)} to ${esc(r.end)}` : "last 28 days"}.</p>` : `<p class="muted" style="margin-top:0">${num(r.items.length)} pages from ${esc(r.domain)}'s sitemap. Use <a href="#/gap?d=${encodeURIComponent(r.domain)}">Content Gap</a> to see which of their topics you're missing.</p>`}<div id="t"></div></div>`;
   if (r.source === "google") {
-    $("#out .card p").innerHTML = `${GLOGO} Pages ranked by estimated Google traffic (DataForSEO).`;
+    $("#out .card p").innerHTML = `<b>Estimate.</b> Pages ranked by estimated Google visits (DataForSEO, whole country). Not real counts.`;
     makeTable($("#t"), { csv: `${r.domain}-pages`, rows: r.items, columns: [{ key: "url", label: "Page", render: (x) => urlCell(x.url), cls: "url" }, { key: "traffic", label: "Est. traffic", num: true, render: (x) => num(x.traffic) }, { key: "keywords", label: "Keywords", num: true, render: (x) => num(x.keywords) }] });
     return;
   }
@@ -1168,7 +1168,7 @@ views.serp = async (p) => {
   $("#out").innerHTML = loading("Searching…");
   try {
     const r = await api(`/api/serp?${qs({ keyword: p.q, ...loc() })}`);
-    $("#out").innerHTML = `${areaChip(r.area)}${r.ai_overview ? `<div class="card aio-card"><h2>✨ Google AI Overview</h2><div id="aioT" class="aio-text"></div>${r.ai_overview.references.length ? `<p class="muted" style="font-size:12px;margin-bottom:4px">Sources Google's AI cites:</p><div class="recent">${r.ai_overview.references.map((x) => `<a href="${esc(x.url || "#")}" target="_blank" rel="noopener">${esc(x.domain || x.title)}</a>`).join("")}</div>` : ""}</div>` : ""}
+    $("#out").innerHTML = `${r.warning ? `<div class="error-box" style="margin-bottom:12px">${esc(r.warning)}</div>` : ""}${areaChip(r.area)}${r.ai_overview ? `<div class="card aio-card"><h2>✨ Google AI Overview</h2><div id="aioT" class="aio-text"></div>${r.ai_overview.references.length ? `<p class="muted" style="font-size:12px;margin-bottom:4px">Sources Google's AI cites:</p><div class="recent">${r.ai_overview.references.map((x) => `<a href="${esc(x.url || "#")}" target="_blank" rel="noopener">${esc(x.domain || x.title)}</a>`).join("")}</div>` : ""}</div>` : ""}
       ${r.features && r.features.length ? `<div class="card" style="font-size:13px;margin-bottom:16px"><b>On this results page:</b> ${r.features.filter((f) => f !== "organic").map((f) => `<span class="chip">${esc(f.replace(/_/g, " "))}</span>`).join(" ")}</div>` : ""}
       <div class="card"><div id="t"></div>${srcNote(r.source.startsWith("Google") ? `Real Google results via DataForSEO (${r.total ? num(r.total) + " results in total" : "top 100"}).` : `Results from ${esc(r.source)}. Google doesn't offer free search results, so positions can differ a little from Google. For your own site's real Google positions use <a href="#/gsc">Search Console</a>.`)}</div>`;
     if (r.ai_overview && $("#aioT")) mdInto($("#aioT"), r.ai_overview.text || "");
@@ -1428,7 +1428,7 @@ views.linkgap = async (p) => {
   $("#out").innerHTML = loading("Searching the web for mentions… (about 15 seconds per site)");
   let r;
   try { r = await api("/api/backlink-gap", { method: "POST", body: { domain: domains[0], competitors: domains.slice(1), ...loc() } }); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
-  $("#out").innerHTML = `<div class="card"><p class="muted" style="margin-top:0">${num(r.items.length)} sites mention ${r.competitors.map(esc).join(" / ")} but not <b>${esc(r.domain)}</b>.</p><div id="t"></div>${srcNote("Live web search. Sites mentioning several competitors are listed first.")}</div>`;
+  $("#out").innerHTML = `${r.warning ? `<div class="error-box" style="margin-bottom:12px">${esc(r.warning)}</div>` : ""}<div class="card"><p class="muted" style="margin-top:0">${num(r.items.length)} sites ${r.source === "backlinks" ? "link to" : "mention"} ${r.competitors.map(esc).join(" / ")} but not ${r.source === "backlinks" ? "to " : ""}<b>${esc(r.domain)}</b>.</p><div id="t"></div>${srcNote(r.source === "backlinks" ? "From DataForSEO's backlink database. Sites linking to several competitors are listed first." : "Live web search. Sites mentioning several competitors are listed first.")}</div>`;
   makeTable($("#t"), { csv: `backlink-gap-${r.domain}`, rows: r.items, empty: "No gaps found.", columns: [
     { key: "domain", label: "Site", render: (x) => `<b>${esc(x.domain)}</b>` },
     { key: "title", label: "Page", render: (x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` },
@@ -2066,7 +2066,8 @@ function rankKeywords(pr, el) {
     { key: "volume", label: "Volume", num: true, render: (k) => (k.volume != null ? fmt(k.volume) : '<span class="muted">—</span>') },
     { key: "position", label: "You", num: true, render: (k) => (k.history.length ? `<span class="pos">${k.position ?? "—"}</span>` : '<span class="muted">pending</span>') },
     ...(pr.keywords.some((k) => k.gsc) ? [{ key: "gsc", label: "Google avg. (28 days)", num: true, value: (k) => k.gsc?.position ?? null, csv: (k) => k.gsc?.position ?? "", render: (k) => (k.gsc ? `<b>${k.gsc.position}</b><div class="muted" style="font-size:11px">${num(k.gsc.impressions)} views</div>` : '<span class="muted">—</span>') }] : []),
-    { key: "change", label: "Δ last check", num: true, render: (k) => (k.change ? `<span class="${k.change > 0 ? "up" : "down"}">${k.change > 0 ? "▲" : "▼"}${Math.abs(k.change)}</span>` : '<span class="muted">—</span>') },
+    { key: "change", label: "Δ last check", num: true, value: (k) => (k.status === "new" ? 1000 : k.status === "lost" ? -1000 : k.change ?? null), csv: (k) => (k.status || k.change || ""),
+      render: (k) => (k.status === "new" ? '<span class="up" title="Not in the results at the check before">new</span>' : k.status === "lost" ? `<span class="down" title="Was #${k.previous} at the check before, not in the results now">lost</span>` : k.change ? `<span class="${k.change > 0 ? "up" : "down"}">${k.change > 0 ? "▲" : "▼"}${Math.abs(k.change)}</span>` : '<span class="muted">—</span>') },
     { key: "week_change", label: "Δ week", num: true, render: (k) => (k.week_change ? `<span class="${k.week_change > 0 ? "up" : "down"}">${k.week_change > 0 ? "▲" : "▼"}${Math.abs(k.week_change)}</span>` : '<span class="muted">—</span>') },
     ...pr.competitors.map((c, i) => ({ key: "c" + i, label: c, num: true, value: (k) => k.competitors[c] ?? null, csv: (k) => k.competitors[c] ?? "", render: (k) => `<span class="pos" style="color:${(k.competitors[c] || 99) < (k.position || 99) ? "var(--bad)" : "inherit"}">${k.competitors[c] ?? "—"}</span>` })),
     ...(pr.keywords.some((k) => k.aio != null) ? [{ key: "pack", label: "Map pack", value: (k) => (k.pack ? 4 - k.pack : 0), csv: (k) => k.pack || "",
