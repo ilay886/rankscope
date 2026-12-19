@@ -3,7 +3,6 @@ import hashlib
 import hmac
 import re
 import secrets
-import threading
 import time
 
 from fastapi import HTTPException, Request
@@ -12,88 +11,22 @@ from . import config, db
 
 COOKIE = "rankscope_session"
 SESSION_DAYS = 30
-_ITER = 200_000  # old PBKDF2 hashes: still checked, replaced at the next successful log in
-
-# Passwords are stored with Argon2id (memory-hard, so guessing them on graphics cards is slow).
-# An install with an old `cryptography` (before version 44) uses scrypt instead. Both are far
-# stronger than the old PBKDF2 hashes, which are upgraded quietly when their owner logs in.
-_A2 = (19456, 2, 1)       # memory in KiB (19 MiB), passes, lanes
-_SC = (2 ** 15, 8, 1)     # scrypt N, r, p (about 32 MiB)
-_kdf_slots = threading.BoundedSemaphore(2)  # at most two hashes at once: bounded memory on a small server
-
-try:
-    from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
-    Argon2id(salt=b"0" * 16, length=32, iterations=1, lanes=1, memory_cost=8).derive(b"x")
-except Exception:  # noqa: BLE001  (old cryptography, or an OpenSSL without Argon2)
-    Argon2id = None
-
-
-def _argon2(pw: bytes, salt: bytes, m: int, t: int, lanes: int) -> bytes:
-    with _kdf_slots:
-        return Argon2id(salt=salt, length=32, iterations=t, lanes=lanes, memory_cost=m).derive(pw)
-
-
-def _scrypt(pw: bytes, salt: bytes, n: int, r: int, p: int) -> bytes:
-    with _kdf_slots:
-        return hashlib.scrypt(pw, salt=salt, n=n, r=r, p=p, maxmem=256 * 1024 * 1024, dklen=32)
+_ITER = 200_000
 
 
 def hash_password(pw: str) -> str:
-    salt = secrets.token_bytes(16)
-    if Argon2id is not None:
-        m, t, lanes = _A2
-        return f"argon2id${m}${t}${lanes}${salt.hex()}${_argon2(pw.encode(), salt, m, t, lanes).hex()}"
-    n, r, p = _SC
-    return f"scrypt${n}${r}${p}${salt.hex()}${_scrypt(pw.encode(), salt, n, r, p).hex()}"
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), _ITER)
+    return f"pbkdf2${_ITER}${salt}${dk.hex()}"
 
 
 def verify_password(pw: str, stored: str) -> bool:
     try:
-        kind, *rest = (stored or "").split("$")
-        if kind == "argon2id":
-            if Argon2id is None:
-                print("[auth] this password needs a newer 'cryptography' package: pip install -U -r requirements.txt")
-                return False
-            m, t, lanes, salt, h = rest
-            if int(m) > 1024 * 1024 or int(t) > 20 or int(lanes) > 16:
-                return False
-            dk = _argon2(pw.encode(), bytes.fromhex(salt), int(m), int(t), int(lanes))
-        elif kind == "scrypt":
-            n, r, p, salt, h = rest
-            if int(n) > 2 ** 20 or int(r) > 32 or int(p) > 16:
-                return False
-            dk = _scrypt(pw.encode(), bytes.fromhex(salt), int(n), int(r), int(p))
-        elif kind == "pbkdf2":
-            it, salt, h = rest
-            dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), min(int(it), 5_000_000))
-        else:
-            return False
+        _, it, salt, h = stored.split("$")
+        dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(it))
         return hmac.compare_digest(dk.hex(), h)
     except (ValueError, TypeError):
         return False
-
-
-def needs_rehash(stored: str) -> bool:
-    """True for hashes made the old way (PBKDF2), or with weaker settings than today's."""
-    parts = (stored or "").split("$")
-    try:
-        if Argon2id is not None:
-            return parts[0] != "argon2id" or tuple(int(x) for x in parts[1:4]) != _A2
-        if parts[0] == "argon2id":
-            return False  # made where Argon2id was available: stronger than what this install can make
-        return parts[0] != "scrypt" or tuple(int(x) for x in parts[1:4]) != _SC
-    except ValueError:
-        return True
-
-
-_dummy: list[str] = []
-
-
-def _burn(pw: str) -> None:
-    """Unknown email: do the same work as a real check, so the answer takes equally long."""
-    if not _dummy:
-        _dummy.append(hash_password(secrets.token_hex(8)))
-    verify_password(pw, _dummy[0])
 
 
 def _th(token: str) -> str:
@@ -184,14 +117,9 @@ def authenticate(email: str, password: str, ip: str = "") -> dict | None:
     if too_many_fails("ip:" + ip, pair) or too_many_fails("em:" + email, limit=EMAIL_FAIL_MAX):
         raise HTTPException(429, "Too many wrong passwords. Wait 15 minutes and try again.")
     u = db.query_one("SELECT * FROM users WHERE email = ?", (email,))
-    if not u:
-        _burn(password or "")
     if u and verify_password(password or "", u["password_hash"]):
         clear_fails(pair)
         db.execute("UPDATE users SET last_login=? WHERE id=?", (time.time(), u["id"]))
-        if needs_rehash(u["password_hash"]):  # stored the old way: save it again the new way
-            u["password_hash"] = hash_password(password)
-            db.execute("UPDATE users SET password_hash=? WHERE id=?", (u["password_hash"], u["id"]))
         return u
     _fail_hit("ip:" + ip, pair, "em:" + email)
     return None
@@ -271,5 +199,4 @@ def public(u: dict) -> dict:
     return {"id": u["id"], "me": u.get("me", u["id"]), "email": u["email"], "name": u["name"], "is_admin": bool(u["is_admin"]),
             "role": "owner" if u["is_admin"] else "member",
             "has_api_key": bool(u["dfs_login"] and u["dfs_password"]),
-            "dfs_login": u["dfs_login"], "default_location": u["default_location"],
-            "two_step": bool(u.get("totp_on"))}
+            "dfs_login": u["dfs_login"], "default_location": u["default_location"]}

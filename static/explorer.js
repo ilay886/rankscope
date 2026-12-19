@@ -24,7 +24,7 @@ const posChip = (p) => (p == null ? "—" : `<span class="pos" style="color:${p 
 const seCache = new Map();
 async function seOverview(d) {
   const key = `${d}|${loc().location}`;
-  if (!seCache.has(key)) seCache.set(key, api(`/api/domain/overview?${qs({ domain: d, ...loc() })}`, { keep: true }).catch((e) => { seCache.delete(key); throw e; }));
+  if (!seCache.has(key)) seCache.set(key, api(`/api/domain/overview?${qs({ domain: d, ...loc() })}`).catch((e) => { seCache.delete(key); throw e; }));
   return seCache.get(key);
 }
 
@@ -301,8 +301,7 @@ async function seTabCompetitors(d, out, live) {
 const areaKey = () => "area:" + $("#locSelect").value;
 const areaNow = () => store.get(areaKey(), null);
 // small chip a view can show above its results: "📍 Results for Philadelphia, Pennsylvania"
-const areaChip = (label) => (label ? `<div class="area-chip">📍 Results as searched from <b>${esc(label)}</b> <a href="#" data-area-clear>use whole country</a></div>` : "");
-document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("[data-area-clear]")) { e.preventDefault(); setArea(null); } });
+const areaChip = (label) => (label ? `<div class="area-chip">📍 Results as searched from <b>${esc(label)}</b> <a href="#" onclick="setArea(null);return false">use whole country</a></div>` : "");
 function setArea(a) {
   store.set(areaKey(), a || null);
   drawAreaBtn(); route();

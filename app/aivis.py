@@ -10,7 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import ai, db, dfs, free, notify, tz
+from . import ai, db, dfs, free, notify
 
 ENGINES = {"chatgpt": "ChatGPT (with search)", "perplexity": "Perplexity", "gemini": "Gemini", "claude": "Claude",
            "google_ai": "Google AI (with search)", "chatbot": "AI chatbot (no browsing)"}
@@ -38,15 +38,7 @@ def suggest(pid: int, user: dict) -> list[str]:
 def _analyse(answer: str, sources: list[dict], brand: list[str], domain: str, competitors: list[str]) -> dict:
     low = answer.lower()
     mentioned = any(re.search(r"(?<![\w])" + re.escape(b) + r"(?![\w])", low) for b in brand)
-    dom = dfs._dom(domain)
-
-    def is_ours(s: dict) -> bool:
-        # the site itself or one of its subdomains: "site.com" must not match "othersite.com" or "site.com.spam.net"
-        host = dfs._dom(s.get("url") or "")
-        if host and (host == dom or host.endswith("." + dom)):
-            return True
-        return bool(re.search(r"(?<![\w.-])(www\.)?" + re.escape(dom) + r"(?![\w-]|\.\w)", (s.get("title") or "").lower()))
-    cited = bool(dom) and any(is_ours(s) for s in sources)
+    cited = any(domain in (s.get("url") or "") or domain in (s.get("title") or "").lower() for s in sources)
     return {"mentioned": mentioned or cited, "cited": cited, "competitors": [c for c in competitors if c.split(".")[0].lower() in low]}
 
 
@@ -172,18 +164,10 @@ def summary(pid: int) -> dict:
     brands_count: dict[str, int] = {}
     sources_count: dict[str, int] = {}
     latest_all = []
-    # Only answers from the newest check count. An engine that failed this time (no credit, switched off) used to keep
-    # its months-old answers in today's score.
-    newest = (db.query_one("SELECT MAX(ts) t FROM ai_checks WHERE project_id=?", (pid,)) or {}).get("t") or 0
-    fresh = newest - 2 * 86400
-    stale: dict[str, float] = {}
     for pr in prompts:
         latest = {}
         for eng in ENGINES:
             c = db.query_one("SELECT * FROM ai_checks WHERE prompt_id=? AND engine=? ORDER BY ts DESC LIMIT 1", (pr["id"], eng))
-            if c and c["ts"] < fresh:
-                stale[eng] = max(stale.get(eng, 0), c["ts"])
-                c = None
             if c:
                 c["brands"], c["sources"] = json.loads(c["brands"]), json.loads(c["sources"])
                 latest[eng] = c
@@ -198,7 +182,7 @@ def summary(pid: int) -> dict:
         rows.append({"id": pr["id"], "prompt": pr["prompt"], "results": latest})
     weeks: dict[str, list] = {}
     for c in db.query("SELECT ts, mentioned, rank, cited, sentiment FROM ai_checks WHERE project_id=? ORDER BY ts", (pid,)):
-        weeks.setdefault(tz.week_start(c["ts"]), []).append(c)  # weeks start on Monday, New York time
+        weeks.setdefault(time.strftime("%Y-%m-%d", time.localtime(c["ts"] - (c["ts"] % (7 * 86400)))), []).append(c)
     trend = [{"week": w, "share": round(sum(x["mentioned"] for x in v) / len(v) * 100),
               "score": round(sum(answer_score(x) for x in v) / len(v))} for w, v in sorted(weeks.items())]
     share = round(sum(c["mentioned"] for c in latest_all) / len(latest_all) * 100) if latest_all else None
@@ -215,6 +199,4 @@ def summary(pid: int) -> dict:
     return {"prompts": rows, "share": share, "score": score, "score_label": score_label(score), "sentiment": sentiment,
             "by_engine": by_engine, "trend": trend, "brands": top_brands,
             "sources": sorted([{"domain": d, "count": n} for d, n in sources_count.items()], key=lambda x: -x["count"])[:15],
-            "last_check": p.get("last_ai_check"), "engines": ENGINES,
-            # engines with no answer in the newest check: {engine: when it last answered}
-            "missing": {e: t for e, t in stale.items() if e not in by_engine}}
+            "last_check": p.get("last_ai_check"), "engines": ENGINES}

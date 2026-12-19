@@ -26,22 +26,16 @@ async function projectData(pr, el) {
         <button class="btn" id="dNow" ${d.running || !d.dfs ? "disabled" : ""}>${d.running ? "Updating…" : "Update now"}</button></div></div>
     ${d.dfs ? "" : `<div class="error-box" style="margin-top:10px">This data comes from DataForSEO. <a href="#/settings">Connect DataForSEO in Settings</a> and RankScope starts saving it automatically.</div>`}</div>`;
   if (!ov && !bl) {
-    const bad = Object.values(k).filter((x) => x.error);
-    el.innerHTML = head + (bad.length && !d.running ? `<div class="card section error-box" style="font-size:13px"><b>The last update did not work.</b><ul style="margin:6px 0 0;padding-left:18px">${bad.slice(0, 4).map((x) => `<li>${esc(x.label)}: ${esc(x.error)}</li>`).join("")}</ul></div>` : "") + `<div class="card section empty">${d.running ? "The first copy is being saved. This takes about a minute." : d.dfs ? "The first copy is saved automatically within the next hour, or press <b>Update now</b>." : ""}</div>`;
+    el.innerHTML = head + `<div class="card section empty">${d.running ? "The first copy is being saved. This takes about a minute." : d.dfs ? "The first copy is saved automatically within the next hour, or press <b>Update now</b>." : ""}</div>`;
     return wire();
   }
-  // found === false: DataForSEO doesn't know this site. Show "no data", never a zero that looks real.
-  const ovOk = ov && ov.found !== false, blOk = bl && bl.found !== false;
-  const fails = Object.values(k).filter((x) => x.error);
   el.innerHTML = head + `
-    ${fails.length ? `<div class="card section error-box" style="font-size:13px"><b>Some of this data could not be updated.</b> The older copy is shown where there is one.<ul style="margin:6px 0 0;padding-left:18px">${fails.slice(0, 4).map((x) => `<li>${esc(x.label)}: ${esc(x.error)}</li>`).join("")}</ul></div>` : ""}
-    <p class="muted section" style="font-size:13px;margin-bottom:6px"><b>Estimates</b> from DataForSEO for the whole country${k.overview?.fetched ? `, saved ${when(k.overview.fetched)}` : ""}. They are not real visitor counts.</p>
-    <div class="kpis">
-      ${kpi("Est. monthly visits", (ovOk ? fmt(ov.traffic) : "No data") + " " + diff(ch.overview?.traffic), ovOk ? since || "estimate" : ov ? "DataForSEO doesn't know this site yet" : k.overview?.error ? "could not be loaded" : "", true)}
-      ${kpi("Keywords ranking", (ovOk ? fmt(ov.keywords) : "No data") + " " + diff(ch.overview?.keywords), ovOk ? since || "estimate" : "")}
-      ${kpi("On page 1", (ovOk ? fmt(ov.top10) : "No data") + " " + diff(ch.overview?.top10), ovOk ? since || "estimate" : "")}
-      ${kpi("Sites linking to you", (blOk ? fmt(bl.referring_domains) : "No data") + " " + diff(ch.backlinks?.referring_domains), blOk ? since : k.backlinks?.error ? "could not be loaded" : bl ? "no link data for this site" : "")}
-      ${kpi("Domain rating", esc(blOk ? bl.dr ?? "—" : "No data") + " " + diff(ch.backlinks?.dr), blOk ? since : "")}
+    <div class="kpis section">
+      ${kpi("Est. monthly visits", (ov ? fmt(ov.traffic) : "—") + " " + diff(ch.overview?.traffic), since, true)}
+      ${kpi("Keywords ranking", (ov ? fmt(ov.keywords) : "—") + " " + diff(ch.overview?.keywords), since)}
+      ${kpi("On page 1", (ov ? fmt(ov.top10) : "—") + " " + diff(ch.overview?.top10), since)}
+      ${kpi("Sites linking to you", (bl ? fmt(bl.referring_domains) : "—") + " " + diff(ch.backlinks?.referring_domains), bl ? since : k.backlinks?.error ? "not available" : "")}
+      ${kpi("Domain rating", esc(bl?.dr ?? "—") + " " + diff(ch.backlinks?.dr), bl ? since : "")}
     </div>
     ${d.trend.length > 1 ? `<div class="card section"><h2>Over time (one point per update)</h2><div class="chart-box" style="height:220px"><canvas id="dTrend"></canvas></div></div>` : ""}
     <div class="tabs section">${DATA_SUBS.map(([s, l]) => `<button class="tab ${s === sub ? "active" : ""}" data-ds="${s}">${l}</button>`).join("")}</div>
@@ -76,7 +70,7 @@ async function projectData(pr, el) {
       if (!kc && !rc) { box.innerHTML = `<div class="card empty">Changes show after the second update${d.next ? ` (${when(d.next)})` : ""}. RankScope compares each update with the one before.</div>`; return; }
       const list = (title, rows, fmtRow, cls) => `<div class="card"><h2 style="font-size:15px">${title} <span class="muted">(${rows.length})</span></h2>${rows.length ? `<div style="max-height:320px;overflow:auto">${rows.map((r) => `<div class="list-row" style="padding:6px 2px;font-size:13px">${fmtRow(r)}</div>`).join("")}</div>` : `<p class="muted" style="font-size:13px">None.</p>`}</div>`;
       const kwRow = (r) => `<div class="grow">${esc(r.keyword)}</div><span class="muted">#${r.position ?? "—"}</span>`;
-      box.innerHTML = `<p class="muted" style="font-size:13px">Compared with the update on ${when((kc || rc).since)}.${kc?.partial ? " Only the top 500 keywords are saved, so some “new” and “lost” keywords just moved in or out of that list." : ""}${rc?.partial ? " Only the 200 strongest linking sites are saved, so a site in “stopped linking” may still link to you." : ""}</p>
+      box.innerHTML = `<p class="muted" style="font-size:13px">Compared with the update on ${when((kc || rc).since)}.</p>
         <div class="grid2">${kc ? list("📈 Moved up", kc.up, (r) => `<div class="grow">${esc(r.keyword)}</div><span class="up">#${r.was} → #${r.position}</span>`)
           + list("📉 Moved down", kc.down, (r) => `<div class="grow">${esc(r.keyword)}</div><span class="down">#${r.was} → #${r.position}</span>`)
           + list("🆕 New keywords", kc.new, kwRow) + list("❌ Lost keywords", kc.lost, kwRow) : ""}

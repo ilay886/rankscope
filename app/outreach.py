@@ -29,15 +29,12 @@ def ensure() -> None:
     global _ensured
     if _ensured:
         return
-    with db._lock:  # two requests at once on a new database both tried to add the columns (error 500)
-        if _ensured:
-            return
-        db.execute(SCHEMA)
-        cols = {c["name"] for c in db.query("PRAGMA table_info(outreach)")}
-        for col in ("message_id", "sender"):
-            if col not in cols:
-                db.execute(f"ALTER TABLE outreach ADD COLUMN {col} TEXT")
-        _ensured = True
+    db.execute(SCHEMA)
+    cols = {c["name"] for c in db.query("PRAGMA table_info(outreach)")}
+    for col in ("message_id", "sender"):
+        if col not in cols:
+            db.execute(f"ALTER TABLE outreach ADD COLUMN {col} TEXT")
+    _ensured = True
 
 
 def settings() -> dict:

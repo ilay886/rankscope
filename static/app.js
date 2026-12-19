@@ -44,59 +44,38 @@ function api(path, opts = {}) {
   if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
   const isGet = !o.method || o.method === "GET";
   if (isGet) return apiSend(path, o, true);
-  const key = `${navSeq} ${o.method} ${path} ${o.body || ""}`;
+  const key = `${o.method} ${path} ${o.body || ""}`;
   if (inflight.has(key)) return inflight.get(key);
-  const pr = apiSend(path, o, false, key).finally(() => inflight.delete(key));
+  const pr = apiSend(path, o, false).finally(() => inflight.delete(key));
   inflight.set(key, pr);
   return pr;
 }
-let apiBusy = 0;  // requests on their way right now
-// An answer that arrives after you left its page is dropped here: the code that asked never continues, so it
-// can't draw over the page you are on now. (Pass { keep: true } for a request that several pages share.)
-function gone(key) { if (key) inflight.delete(key); return new Promise(() => {}); }
-async function apiSend(path, o, isGet, key) {
+async function apiSend(path, o, isGet) {
   const seq = navSeq;
-  const left = () => seq !== navSeq && !o.keep;
-  let r, data = null;
-  apiBusy++;
-  try { r = await fetch(path, o); try { data = await r.json(); } catch {} }
-  catch (e) {
-    if (!left()) throw e;
-    if (!isGet) toast("A change on the page you left was not saved. Check your connection and try again.", true);
-    return gone(key);
-  } finally { apiBusy--; }
-  if (r.status === 401 && !path.startsWith("/api/auth")) { showAuth(); if (left()) return gone(key); throw new Error("Please log in"); }
+  const r = await fetch(path, o);
+  let data = null;
+  try { data = await r.json(); } catch {}
+  if (seq !== navSeq && (isGet || r.ok)) throw new Error("__stale__");  // a save still went through; only its old page is gone
+  if (r.status === 401 && !path.startsWith("/api/auth")) { showAuth(); throw new Error("Please log in"); }
   if (!r.ok) {
     let d = data?.detail;
     if (Array.isArray(d)) d = d.map((x) => x.msg).join("; ");
-    d = d || `Request failed (${r.status})`;
-    if (!left()) throw new Error(d);
-    if (!isGet) toast(d, true);  // a save from the page you left failed: say so, but leave this page alone
-    return gone(key);
+    throw new Error(d || `Request failed (${r.status})`);
   }
-  if (!isGet) document.dispatchEvent(new CustomEvent("rs:saved"));  // safety.js: typed text was sent
-  if (left()) return gone(key);
   const saved = Number(r.headers.get("X-Saved-At"));
-  if (saved) savedNote(saved);
+  if (isGet && saved) savedNote(saved);
   return data;
 }
 
 // Results that came from RankScope's saved copy (to save DataForSEO credit) say how old they are.
-let savedAge = null;  // { seq, ts }: the oldest saved result on the page that is open now
 function savedNote(ts) {
-  if (ts && Date.now() / 1000 - ts < 3600) return;
-  if (ts && !(savedAge && savedAge.seq === navSeq && savedAge.ts <= ts)) savedAge = { seq: navSeq, ts };  // keep the oldest
-  const a = savedAge && savedAge.seq === navSeq ? savedAge : null;
+  if (Date.now() / 1000 - ts < 3600) return;
   let n = $("#savedNote");
-  if (!a) { if (n) n.remove(); return; }
+  if (n && Number(n.dataset.seq) === navSeq && Number(n.dataset.ts) <= ts) return;  // already showing an older one
   if (!n || !view.contains(n)) { n = document.createElement("div"); n.id = "savedNote"; n.className = "saved-note"; view.prepend(n); }
-  const text = `Showing saved results from ${ago(a.ts)}. New data is fetched automatically when they expire.`;
-  if (n.textContent !== text) n.textContent = text;
+  n.dataset.seq = navSeq; n.dataset.ts = ts;
+  n.textContent = `Showing saved results from ${ago(ts)}. New data is fetched automatically when they expire.`;
 }
-// Pages often redraw themselves after the answer arrives, which used to wipe the note: put it back.
-new MutationObserver(() => { if (savedAge && savedAge.seq === navSeq && !$("#savedNote")) savedNote(0); }).observe(view, { childList: true });
-// A new search on the same page starts with a clean note.
-view.addEventListener("submit", () => { savedAge = null; const n = $("#savedNote"); if (n) n.remove(); }, true);
 
 // A button that was clicked, so it can be switched back on if its request fails without its own error handling.
 let lastBtn = null;
@@ -757,12 +736,11 @@ async function reviewsTab(b, el, p) {
   more();
   el.querySelectorAll("[data-copy]").forEach((x) => (x.onclick = () => copyText(x.dataset.copy)));
   el.querySelectorAll("[data-copyfrom]").forEach((x) => (x.onclick = () => copyText($("#" + x.dataset.copyfrom).value)));
-  rsLib("qrcode").then(() => {  // the QR library is loaded only here (lazy.js)
-    if (!window.qrcode || !$("#qr")) return;
+  if (window.qrcode) {
     const q = qrcode(0, "M"); q.addData("https://experts-crm.netlify.app/f.html?s=shmbnaobr&k=8604202e139d06023b8e3d04"); q.make();
     $("#qr").innerHTML = q.createImgTag(5, 8);
     $("#qrdl").onclick = () => { const a = document.createElement("a"); a.href = q.createDataURL(10, 16); a.download = `${b.title}-review-qr.gif`; a.click(); };
-  }).catch(() => {});
+  }
   if (r.trend.length) charts.push(new Chart($("#rt"), {
     data: { labels: r.trend.map((t) => t.month), datasets: [
       { type: "line", label: "Avg rating", data: r.trend.map((t) => t.avg), borderColor: "#f5a623", yAxisID: "y", tension: .3 },
@@ -1033,7 +1011,7 @@ views.overview = async (p) => {
   try { r = await api(`/api/domain/overview?${qs({ domain: p.d, ...loc() })}`); } catch (e) { out.innerHTML = errorBox(e); return; }
   const pr = r.profile, g = r.gsc && !r.gsc.error ? r.gsc : null;
   out.innerHTML = `
-    ${g ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>${GLOGO} From Google Search Console: real numbers, ${esc(g.start)} to ${esc(g.end)}</h2><a href="#/gsc?site=${encodeURIComponent(g.site)}">Open Search Console →</a></div>
+    ${g ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>${GLOGO} Your Google search performance (last 28 days)</h2><a href="#/gsc?site=${encodeURIComponent(g.site)}">Open Search Console →</a></div>
       <div class="kpis">${kpi("Clicks", fmt(g.totals.clicks), "", true)}${kpi("Impressions", fmt(g.totals.impressions))}${kpi("Avg. position", g.totals.position)}${kpi("Keywords", num(g.queries.length) + (g.queries.length >= 50 ? "+" : ""), `${g.striking.length} almost on page 1`)}</div>
       <div class="chart-box" style="height:200px"><canvas id="oc"></canvas></div></div>`
       : r.gsc && r.gsc.error ? errorBox(r.gsc.error) : ""}
@@ -1128,9 +1106,9 @@ views.pages = async (p) => {
   $("#out").innerHTML = loading("Reading pages…");
   let r;
   try { r = await api(`/api/domain/pages?${qs({ domain: p.d, ...loc() })}`); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
-  $("#out").innerHTML = `${r.warning ? `<div class="error-box" style="margin-bottom:12px">${esc(r.warning)}</div>` : ""}<div class="card">${r.source === "gsc" ? `<p style="margin-top:0">${GLOGO} <b>From Google Search Console.</b> Real clicks, ${r.start && r.end ? `${esc(r.start)} to ${esc(r.end)}` : "last 28 days"}.</p>` : `<p class="muted" style="margin-top:0">${num(r.items.length)} pages from ${esc(r.domain)}'s sitemap. Use <a href="#/gap?d=${encodeURIComponent(r.domain)}">Content Gap</a> to see which of their topics you're missing.</p>`}<div id="t"></div></div>`;
+  $("#out").innerHTML = `<div class="card">${r.source === "gsc" ? `<p style="margin-top:0">${GLOGO} Real clicks from your Google Search Console (last 28 days).</p>` : `<p class="muted" style="margin-top:0">${num(r.items.length)} pages from ${esc(r.domain)}'s sitemap. Use <a href="#/gap?d=${encodeURIComponent(r.domain)}">Content Gap</a> to see which of their topics you're missing.</p>`}<div id="t"></div></div>`;
   if (r.source === "google") {
-    $("#out .card p").innerHTML = `<b>Estimate.</b> Pages ranked by estimated Google visits (DataForSEO, whole country). Not real counts.`;
+    $("#out .card p").innerHTML = `${GLOGO} Pages ranked by estimated Google traffic (DataForSEO).`;
     makeTable($("#t"), { csv: `${r.domain}-pages`, rows: r.items, columns: [{ key: "url", label: "Page", render: (x) => urlCell(x.url), cls: "url" }, { key: "traffic", label: "Est. traffic", num: true, render: (x) => num(x.traffic) }, { key: "keywords", label: "Keywords", num: true, render: (x) => num(x.keywords) }] });
     return;
   }
@@ -1189,7 +1167,7 @@ views.serp = async (p) => {
   $("#out").innerHTML = loading("Searching…");
   try {
     const r = await api(`/api/serp?${qs({ keyword: p.q, ...loc() })}`);
-    $("#out").innerHTML = `${r.warning ? `<div class="error-box" style="margin-bottom:12px">${esc(r.warning)}</div>` : ""}${areaChip(r.area)}${r.ai_overview ? `<div class="card aio-card"><h2>✨ Google AI Overview</h2><div id="aioT" class="aio-text"></div>${r.ai_overview.references.length ? `<p class="muted" style="font-size:12px;margin-bottom:4px">Sources Google's AI cites:</p><div class="recent">${r.ai_overview.references.map((x) => `<a href="${esc(x.url || "#")}" target="_blank" rel="noopener">${esc(x.domain || x.title)}</a>`).join("")}</div>` : ""}</div>` : ""}
+    $("#out").innerHTML = `${areaChip(r.area)}${r.ai_overview ? `<div class="card aio-card"><h2>✨ Google AI Overview</h2><div id="aioT" class="aio-text"></div>${r.ai_overview.references.length ? `<p class="muted" style="font-size:12px;margin-bottom:4px">Sources Google's AI cites:</p><div class="recent">${r.ai_overview.references.map((x) => `<a href="${esc(x.url || "#")}" target="_blank" rel="noopener">${esc(x.domain || x.title)}</a>`).join("")}</div>` : ""}</div>` : ""}
       ${r.features && r.features.length ? `<div class="card" style="font-size:13px;margin-bottom:16px"><b>On this results page:</b> ${r.features.filter((f) => f !== "organic").map((f) => `<span class="chip">${esc(f.replace(/_/g, " "))}</span>`).join(" ")}</div>` : ""}
       <div class="card"><div id="t"></div>${srcNote(r.source.startsWith("Google") ? `Real Google results via DataForSEO (${r.total ? num(r.total) + " results in total" : "top 100"}).` : `Results from ${esc(r.source)}. Google doesn't offer free search results, so positions can differ a little from Google. For your own site's real Google positions use <a href="#/gsc">Search Console</a>.`)}</div>`;
     if (r.ai_overview && $("#aioT")) mdInto($("#aioT"), r.ai_overview.text || "");
@@ -1449,7 +1427,7 @@ views.linkgap = async (p) => {
   $("#out").innerHTML = loading("Searching the web for mentions… (about 15 seconds per site)");
   let r;
   try { r = await api("/api/backlink-gap", { method: "POST", body: { domain: domains[0], competitors: domains.slice(1), ...loc() } }); } catch (e) { $("#out").innerHTML = errorBox(e); return; }
-  $("#out").innerHTML = `${r.warning ? `<div class="error-box" style="margin-bottom:12px">${esc(r.warning)}</div>` : ""}<div class="card"><p class="muted" style="margin-top:0">${num(r.items.length)} sites ${r.source === "backlinks" ? "link to" : "mention"} ${r.competitors.map(esc).join(" / ")} but not ${r.source === "backlinks" ? "to " : ""}<b>${esc(r.domain)}</b>.</p><div id="t"></div>${srcNote(r.source === "backlinks" ? "From DataForSEO's backlink database. Sites linking to several competitors are listed first." : "Live web search. Sites mentioning several competitors are listed first.")}</div>`;
+  $("#out").innerHTML = `<div class="card"><p class="muted" style="margin-top:0">${num(r.items.length)} sites mention ${r.competitors.map(esc).join(" / ")} but not <b>${esc(r.domain)}</b>.</p><div id="t"></div>${srcNote("Live web search. Sites mentioning several competitors are listed first.")}</div>`;
   makeTable($("#t"), { csv: `backlink-gap-${r.domain}`, rows: r.items, empty: "No gaps found.", columns: [
     { key: "domain", label: "Site", render: (x) => `<b>${esc(x.domain)}</b>` },
     { key: "title", label: "Page", render: (x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` },
@@ -1718,8 +1696,6 @@ async function mapTab(b, el, p) {
     <div class="card section"><h2>Who outranks you most often</h2>${s.competitors.length ? `<table>${s.competitors.map(([id, c], i) => `<tr><td>${mapsLink(id, "Competitor " + (i + 1) + " — open on Google Maps ↗")}</td><td class="num">in the top 3 at <b>${c}</b> of ${s.points.length} points</td></tr>`).join("")}</table>` : '<p class="muted">No data</p>'}</div>`;
   $("#delS").onclick = async () => { await api(`/api/local/businesses/${b.id}/scans/${sid}`, { method: "DELETE" }); location.hash = `#/local?id=${b.id}&tab=map`; };
   if (leafletMap) { leafletMap.remove(); leafletMap = null; }
-  try { await rsLib("leaflet"); } catch {}  // the map library is loaded only here (lazy.js)
-  if (!$("#map")) return;
   if (!window.L) { $("#map").innerHTML = `<div class="empty">Map library didn't load.</div>`; return; }
   leafletMap = L.map("map", { scrollWheelZoom: false });
   // OpenStreetMap refuses tile requests without a Referer, and RankScope's pages send none by default
@@ -2087,8 +2063,7 @@ function rankKeywords(pr, el) {
     { key: "volume", label: "Volume", num: true, render: (k) => (k.volume != null ? fmt(k.volume) : '<span class="muted">—</span>') },
     { key: "position", label: "You", num: true, render: (k) => (k.history.length ? `<span class="pos">${k.position ?? "—"}</span>` : '<span class="muted">pending</span>') },
     ...(pr.keywords.some((k) => k.gsc) ? [{ key: "gsc", label: "Google avg. (28 days)", num: true, value: (k) => k.gsc?.position ?? null, csv: (k) => k.gsc?.position ?? "", render: (k) => (k.gsc ? `<b>${k.gsc.position}</b><div class="muted" style="font-size:11px">${num(k.gsc.impressions)} views</div>` : '<span class="muted">—</span>') }] : []),
-    { key: "change", label: "Δ last check", num: true, value: (k) => (k.status === "new" ? 1000 : k.status === "lost" ? -1000 : k.change ?? null), csv: (k) => (k.status || k.change || ""),
-      render: (k) => (k.status === "new" ? '<span class="up" title="Not in the results at the check before">new</span>' : k.status === "lost" ? `<span class="down" title="Was #${k.previous} at the check before, not in the results now">lost</span>` : k.change ? `<span class="${k.change > 0 ? "up" : "down"}">${k.change > 0 ? "▲" : "▼"}${Math.abs(k.change)}</span>` : '<span class="muted">—</span>') },
+    { key: "change", label: "Δ last check", num: true, render: (k) => (k.change ? `<span class="${k.change > 0 ? "up" : "down"}">${k.change > 0 ? "▲" : "▼"}${Math.abs(k.change)}</span>` : '<span class="muted">—</span>') },
     { key: "week_change", label: "Δ week", num: true, render: (k) => (k.week_change ? `<span class="${k.week_change > 0 ? "up" : "down"}">${k.week_change > 0 ? "▲" : "▼"}${Math.abs(k.week_change)}</span>` : '<span class="muted">—</span>') },
     ...pr.competitors.map((c, i) => ({ key: "c" + i, label: c, num: true, value: (k) => k.competitors[c] ?? null, csv: (k) => k.competitors[c] ?? "", render: (k) => `<span class="pos" style="color:${(k.competitors[c] || 99) < (k.position || 99) ? "var(--bad)" : "inherit"}">${k.competitors[c] ?? "—"}</span>` })),
     ...(pr.keywords.some((k) => k.aio != null) ? [{ key: "pack", label: "Map pack", value: (k) => (k.pack ? 4 - k.pack : 0), csv: (k) => k.pack || "",
@@ -2570,8 +2545,6 @@ async function showAuth(mode) {
       <input type="email" id="aEmail" placeholder="Email" autocomplete="${signup ? "email" : "username"}" required>
       <input type="password" id="aPw" placeholder="Password${signup ? " (8+ characters)" : ""}" autocomplete="${signup ? "new-password" : "current-password"}" required>
       ${st.setup_locked ? `<input type="password" id="aCode" placeholder="Setup code (from your server settings)" autocomplete="off" required>` : ""}
-      <div id="aStep" class="hidden"><p class="muted" style="margin:0 0 8px;font-size:13px">Open the authenticator app on your phone and type the 6-digit code. No phone? Type one of your backup codes.</p>
-        <input type="text" id="aCode2" placeholder="6-digit code" autocomplete="one-time-code" inputmode="text" maxlength="20" style="width:100%"></div>
       <div id="aErr" class="error-box hidden" style="margin:0"></div>
       <button class="btn">${signup ? "Create account" : "Log in"}</button>
     </form>
@@ -2585,13 +2558,8 @@ async function showAuth(mode) {
     const body = { email: $("#aEmail").value, password: $("#aPw").value };
     if (signup) body.name = $("#aName").value;
     if ($("#aCode")) body.setup_code = $("#aCode").value;
-    if (!$("#aStep").classList.contains("hidden")) body.code = $("#aCode2").value.trim();
     try {
-      const r = await api(`/api/auth/${signup ? "signup" : "login"}`, { method: "POST", body });
-      if (r && r.two_step) {  // password was right: now the code from the phone
-        $("#aErr").classList.add("hidden"); $("#aStep").classList.remove("hidden"); $("#aCode2").focus();
-        return;
-      }
+      await api(`/api/auth/${signup ? "signup" : "login"}`, { method: "POST", body });
       start();
     } catch (err) { $("#aErr").textContent = err.message; $("#aErr").classList.remove("hidden"); }
   };

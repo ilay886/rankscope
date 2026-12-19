@@ -54,12 +54,7 @@ async function googleTop(pr, el, note) {
     el.insertAdjacentHTML("afterbegin", `<div class="card section" style="font-size:13px">${GLOGO} Connect <b>${esc(pr.domain)}</b> to Search Console to see its real Google numbers here. Until then you only see estimates.</div>`);
     return null;
   }
-  if (g.error) {  // connected, but Google didn't answer: say so, don't just leave the estimates on their own
-    el.insertAdjacentHTML("afterbegin", `<div class="card section error-box" style="font-size:13px">${GLOGO} <b>Google's real numbers couldn't be loaded.</b> ${esc(g.error)} What you see below is an estimate or a single check.</div>`);
-    return null;
-  }
-  el.insertAdjacentHTML("afterbegin", `<div class="card section ls-real"><h2>${GLOGO} From Google Search Console: real numbers, ${g.start && g.end ? `${esc(g.start)} to ${esc(g.end)} (28 days)` : "last 28 days"}</h2>
-    ${g.impressions ? "" : `<p class="muted" style="font-size:13px;margin:0 0 8px">Google has no searches for this site in these 28 days. A new site can take a few weeks to show up.</p>`}
+  el.insertAdjacentHTML("afterbegin", `<div class="card section ls-real"><h2>${GLOGO} Real numbers from Google, last 28 days</h2>
     <div class="kpis">${kpi("Clicks", num(g.clicks), "", true)}${kpi("Times shown", num(g.impressions))}${kpi("Different searches", num(g.searches) + (g.searches >= 4900 ? "+" : ""))}${kpi("Searches on page 1", num(g.page1), "average position 10 or better")}${kpi("Average position", g.position ?? "—")}</div>
     <details><summary>See the searches people used</summary><p class="muted" style="font-size:12px;margin:6px 0">Google leaves very rare searches out of this list, so its clicks add up to less than the total above.</p><div class="lsTop"></div></details><p class="muted" style="font-size:12px;margin:8px 0 0">${esc(note)}</p></div>`);
   const det = el.querySelector(".ls-real details");
@@ -71,13 +66,6 @@ async function googleTop(pr, el, note) {
 const _projectRankings = projectRankings, _projectData = projectData;
 projectRankings = function (pr, el) {
   _projectRankings(pr, el);
-  let note = null;
-  try { note = pr.rank_note ? JSON.parse(pr.rank_note) : null; } catch { note = null; }
-  if (note && note.errors && note.errors.length) {  // the last check had problems: say it in plain words
-    const when = new Date(note.ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    el.insertAdjacentHTML("afterbegin", `<div class="card section error-box" style="font-size:13px"><b>The last ranking check (${when}) ${note.checked ? `only finished ${note.checked} of ${note.total} keywords` : "did not work"}.</b> ${note.checked < note.total ? "The other keywords still show their older position." : ""}
-      <ul style="margin:6px 0 0;padding-left:18px">${note.errors.slice(0, 3).map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`);
-  }
   if (!pr.rank_area && pr.location_code === 2840) el.insertAdjacentHTML("afterbegin", `<div class="card section ls-warn"><b>Rankings are checked for the whole United States.</b> For a local business that shows the wrong positions. <a href="#/localsetup">Set the right town</a></div>`);
   googleTop(pr, el, "The table below shows single checks from one place, so it can differ from Google's 28-day average.").then((g) => {
     if (!g) return;

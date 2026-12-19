@@ -14,7 +14,7 @@ import time
 
 import httpx
 
-from . import db, google, tz
+from . import db, google
 
 BASE = "https://api.dataforseo.com/v3"
 http = httpx.Client(timeout=120)
@@ -43,7 +43,8 @@ def limit() -> float:
 
 
 def _month_start() -> float:
-    return tz.month_start()  # the month turns over on the business's clock (New York), not the server's (UTC)
+    t = time.localtime()
+    return time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1))
 
 
 def month_spend() -> float:
@@ -58,7 +59,6 @@ def over_budget() -> bool:
 _spend_lock = threading.Lock()
 _inflight = [0.0]
 _EST = 0.05  # assumed cost of a request still running; the real cost is logged when it answers
-RETRY_WAIT = 1.0  # multiplies the pause between retries (tests set it to 0)
 
 
 @contextlib.contextmanager
@@ -89,23 +89,7 @@ ERRORS = {40100: "DataForSEO rejected the login. Use the API login and API passw
           40200: "Your DataForSEO balance is empty. Add funds at app.dataforseo.com.",
           40210: "Your DataForSEO balance is too low for this request. Add funds at app.dataforseo.com.",
           40204: "This needs DataForSEO's Backlinks subscription (app.dataforseo.com → Backlinks API).",
-          40202: "DataForSEO's rate limit was reached. Try again in a minute.",
-          40201: "DataForSEO paused this account (unusual activity). Open app.dataforseo.com to unlock it.",
-          40203: "The daily cost limit set inside your DataForSEO account was reached. Raise it at app.dataforseo.com → API Settings, or wait until tomorrow.",
-          40207: "DataForSEO blocked this server's address. Remove the IP whitelist at app.dataforseo.com → API Settings.",
-          40104: "DataForSEO needs you to verify your account first (app.dataforseo.com).",
-          40209: "Too many DataForSEO requests at once. Try again in a minute.",
-          40107: "The AI model took too long to answer. Try again.",
-          50401: "DataForSEO took too long to answer. Try again in a minute."}
-RETRY = (50000, 50001, 50301, 50401, 40103, 40209)  # short hiccups on their side: failed attempts cost nothing, try again
-
-
-def _err(d: dict) -> str:
-    """Plain words for a failed answer (the whole reply, or one task)."""
-    sc = d.get("status_code")
-    if sc in ERRORS:
-        return ERRORS[sc]
-    return f"DataForSEO: {d.get('status_message') or 'error ' + str(sc)}"
+          40202: "DataForSEO's rate limit was reached. Try again in a minute."}
 
 
 def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float = 0) -> list:
@@ -131,9 +115,9 @@ def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float =
                 cost += float(j.get("cost") or 0)  # retried attempts are billed too
             except (ValueError, AttributeError, TypeError):
                 sc = None
-            if sc not in RETRY or attempt == 2:  # hiccup on their side: try again
+            if sc not in (50000, 50001, 50301) or attempt == 2:  # Google-side hiccup: try again
                 break
-            time.sleep(RETRY_WAIT * (2 + attempt * 3))
+            time.sleep(2 + attempt * 3)
         if cost:
             db.log_usage("dfs:" + label, cost)
     if r.status_code == 401:
@@ -141,21 +125,18 @@ def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float =
     try:
         d = r.json()
     except ValueError as e:
-        if r.status_code == 402:
-            raise DFSError(ERRORS[40200]) from e
         raise DFSError(f"DataForSEO error {r.status_code}") from e
-    if not isinstance(d, dict):
-        raise DFSError(f"DataForSEO error {r.status_code}")
     if d.get("status_code") != 20000:
-        raise DFSError(_err(d))
-    t = (d.get("tasks") or [{}])[0] or {}
+        raise DFSError(ERRORS.get(d.get("status_code"), f"DataForSEO: {d.get('status_message')}"))
+    t = (d.get("tasks") or [{}])[0]
     if t.get("status_code") == 40102:  # "No Search Results": a real answer, nothing found
-        res = [{"items": [], "empty": True}]
+        res = [{"items": []}]
         if key:
             db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
         return res
-    if t.get("status_code") not in (20000, 40106):  # 40106: finished with part of the results, still usable
-        raise DFSError(_err(t))
+    if t.get("status_code") != 20000:
+        sc = t.get("status_code")
+        raise DFSError(ERRORS.get(sc, f"DataForSEO: {t.get('status_message')}"))
     res = t.get("result") or []
     if key:
         db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
@@ -236,7 +217,6 @@ def serp(keyword: str, location: int, language: str | None = None, depth: int = 
             aio = {"references": [{"domain": _dom(x.get("domain")), "url": x.get("url"), "title": x.get("title") or x.get("source")}
                                   for x in refs if x.get("domain") or x.get("url")], "text": (it.get("markdown") or text)[:6000]}
     return {"items": org, "local_pack": pack, "ai_overview": aio, "features": feats, "total": (res[0].get("se_results_count") if res else None),
-            "empty": not items,  # Google gave back nothing at all: a failed look, not "you don't rank"
             "feature_domains": {k: sorted(v) for k, v in fdoms.items()}}
 
 
@@ -291,9 +271,9 @@ def _raw(method: str, path: str, tasks: list | None, label: str) -> dict:
             raise DFSError(f"DataForSEO error {r.status_code}") from e
         if float(d.get("cost") or 0):
             db.log_usage("dfs:" + label, float(d["cost"]))
-    if not isinstance(d, dict) or d.get("status_code") != 20000:
-        raise DFSError(_err(d if isinstance(d, dict) else {}))
-    return (d.get("tasks") or [{}])[0] or {}
+    if d.get("status_code") != 20000:
+        raise DFSError(ERRORS.get(d.get("status_code"), f"DataForSEO: {d.get('status_message')}"))
+    return (d.get("tasks") or [{}])[0]
 
 
 def _who(b: dict) -> dict:
@@ -304,8 +284,7 @@ def _who(b: dict) -> dict:
         return {"keyword": f"place_id:{b['place_id']}"}
     t = {"keyword": b["title"]}
     if b.get("lat") is not None:
-        # Business Data wants "latitude,longitude,radius in metres" (the "12z" zoom form is only for Google Maps searches)
-        t["location_coordinate"] = f"{float(b['lat']):.6f},{float(b['lng']):.6f},20000"
+        t["location_coordinate"] = f"{float(b['lat']):.6f},{float(b['lng']):.6f},12z"
     else:
         t["location_code"] = b.get("location_code") or 2840
     return t
@@ -326,8 +305,8 @@ def reviews_start(b: dict, depth: int = 100, language: str = "en") -> str:
     if "location_coordinate" not in task and "location_code" not in task:
         task["location_code"] = b.get("location_code") or 2840
     t = _raw("POST", "/business_data/google/reviews/task_post", [task], "Google reviews")
-    if t.get("status_code") not in (20000, 20100) or not t.get("id"):
-        raise DFSError(_err(t))
+    if t.get("status_code") not in (20000, 20100):
+        raise DFSError(f"DataForSEO: {t.get('status_message')}")
     return t["id"]
 
 
@@ -336,10 +315,8 @@ def reviews_get(task_id: str) -> dict | None:
     t = _raw("GET", f"/business_data/google/reviews/task_get/{task_id}", None, "Google reviews")
     if t.get("status_code") in (40601, 40602) or (t.get("status_code") == 20000 and not t.get("result")):
         return None
-    if t.get("status_code") == 40102:
-        raise DFSError("Google showed no reviews for this business. It may have none yet, or the business wasn't found on Google Maps.")
     if t.get("status_code") != 20000:
-        raise DFSError(_err(t))
+        raise DFSError(f"DataForSEO: {t.get('status_message')}")
     return t["result"][0]
 
 
@@ -355,25 +332,14 @@ def _kinfo(ki: dict | None) -> dict:
             "competition": (comp or "").lower() or None, "trend": [m.get("search_volume") or 0 for m in ms][-12:]}
 
 
-_ADS_BAD = re.compile(r"[,!@%^()={};~`<>?\\|*\[\]\"]")
-
-
-def ads_ok(keyword: str) -> bool:
-    """Google Ads rejects the whole request when one keyword is too long (80 letters, 10 words) or has symbols it doesn't allow."""
-    k = (keyword or "").strip()
-    return bool(k) and len(k) <= 80 and len(k.split()) <= 10 and not _ADS_BAD.search(k)
-
-
 def volumes(keywords: list[str], location: int, language: str | None = None) -> dict[str, dict]:
     out = {}
-    keywords = [k for k in dict.fromkeys(k.strip().lower() for k in keywords if k) if ads_ok(k)]  # one bad keyword must not lose the rest
     for i in range(0, len(keywords), 700):
         chunk = keywords[i:i + 700]
         res = _call("POST", "/keywords_data/google_ads/search_volume/live",
                     [{"keywords": chunk, "location_code": location, "language_code": _lang(location, language)}], "Search volume", 24 * 30)
         for it in res:
-            if it.get("keyword"):
-                out[it["keyword"].lower()] = _kinfo({**it, "competition_level": it.get("competition")})
+            out[it["keyword"].lower()] = _kinfo({**it, "competition_level": it.get("competition")})
     return out
 
 
@@ -420,11 +386,10 @@ def _labs(path, task, label, ttl_h=24 * 3):
 
 
 def domain_overview(target: str, location: int, language: str | None = None) -> dict:
-    r = _labs("domain_rank_overview/live", {"target": _dom(target), "location_code": location, "language_code": _lang(location, language)}, "Domain overview")
+    r = _labs("domain_rank_overview/live", {"target": target, "location_code": location, "language_code": _lang(location, language)}, "Domain overview")
     m = ((r.get("items") or [{}])[0].get("metrics") or {})
     o, p = m.get("organic") or {}, m.get("paid") or {}
-    return {"found": bool(r.get("items")),  # False: DataForSEO doesn't know this site, so the zeros below mean "no data", not "no visits"
-            "keywords": o.get("count") or 0, "traffic": round(o.get("etv") or 0), "traffic_value": round(o.get("estimated_paid_traffic_cost") or 0),
+    return {"keywords": o.get("count") or 0, "traffic": round(o.get("etv") or 0), "traffic_value": round(o.get("estimated_paid_traffic_cost") or 0),
             "top3": (o.get("pos_1") or 0) + (o.get("pos_2_3") or 0), "top10": sum(o.get(k) or 0 for k in ("pos_1", "pos_2_3", "pos_4_10")),
             "positions": {k: o.get(k) or 0 for k in ("pos_1", "pos_2_3", "pos_4_10", "pos_11_20", "pos_21_30", "pos_31_40", "pos_41_50",
                                                     "pos_51_60", "pos_61_70", "pos_71_80", "pos_81_90", "pos_91_100")},
@@ -432,10 +397,7 @@ def domain_overview(target: str, location: int, language: str | None = None) -> 
 
 
 def history(target: str, location: int, language: str | None = None) -> list[dict]:
-    import datetime as _dt
-    since = tz.today().replace(day=1) - _dt.timedelta(days=365)  # without date_from DataForSEO gives only the last 6 months
-    r = _labs("historical_rank_overview/live", {"target": _dom(target), "location_code": location, "language_code": _lang(location, language),
-                                                "date_from": since.replace(day=1).isoformat()},
+    r = _labs("historical_rank_overview/live", {"target": target, "location_code": location, "language_code": _lang(location, language)},
               "Traffic history", 24 * 7)
     out = []
     for it in r.get("items") or []:
@@ -445,8 +407,7 @@ def history(target: str, location: int, language: str | None = None) -> list[dic
 
 
 def ranked_keywords(target: str, location: int, language: str | None = None, limit_: int = 500) -> list[dict]:
-    r = _labs("ranked_keywords/live", {"target": _dom(target), "location_code": location, "language_code": _lang(location, language), "limit": limit_,
-                                       "item_types": ["organic"],  # the default also returns ads, whose "position" is the ad slot
+    r = _labs("ranked_keywords/live", {"target": target, "location_code": location, "language_code": _lang(location, language), "limit": limit_,
                                        "order_by": ["ranked_serp_element.serp_item.etv,desc"]}, "Competitor keywords")
     out = []
     for it in r.get("items") or []:
@@ -457,8 +418,8 @@ def ranked_keywords(target: str, location: int, language: str | None = None, lim
 
 
 def competitors(target: str, location: int, language: str | None = None, limit_: int = 20) -> list[dict]:
-    r = _labs("competitors_domain/live", {"target": _dom(target), "location_code": location, "language_code": _lang(location, language), "limit": limit_ + 1,
-                                          "item_types": ["organic"]}, "Competitors")
+    r = _labs("competitors_domain/live", {"target": target, "location_code": location, "language_code": _lang(location, language), "limit": limit_ + 1},
+              "Competitors")
     out = []
     for it in r.get("items") or []:
         d = _dom(it.get("domain"))
@@ -471,16 +432,16 @@ def competitors(target: str, location: int, language: str | None = None, limit_:
 
 
 def top_pages(target: str, location: int, language: str | None = None, limit_: int = 100) -> list[dict]:
-    r = _labs("relevant_pages/live", {"target": _dom(target), "location_code": location, "language_code": _lang(location, language), "limit": limit_,
-                                      "item_types": ["organic"], "order_by": ["metrics.organic.etv,desc"]}, "Top pages")
+    r = _labs("relevant_pages/live", {"target": target, "location_code": location, "language_code": _lang(location, language), "limit": limit_,
+                                      "order_by": ["metrics.organic.etv,desc"]}, "Top pages")
     return [{"url": it.get("page_address"), "traffic": round(((it.get("metrics") or {}).get("organic") or {}).get("etv") or 0),
              "keywords": ((it.get("metrics") or {}).get("organic") or {}).get("count") or 0} for it in r.get("items") or []]
 
 
 def keyword_gap(you: str, competitor: str, location: int, language: str | None = None, limit_: int = 300) -> list[dict]:
     """Keywords the competitor ranks for and you don't."""
-    r = _labs("domain_intersection/live", {"target1": _dom(competitor), "target2": _dom(you), "intersections": False, "location_code": location,
-                                           "language_code": _lang(location, language), "limit": limit_, "item_types": ["organic"],
+    r = _labs("domain_intersection/live", {"target1": competitor, "target2": you, "intersections": False, "location_code": location,
+                                           "language_code": _lang(location, language), "limit": limit_,
                                            "order_by": ["keyword_data.keyword_info.search_volume,desc"]}, "Keyword gap")
     out = []
     for it in r.get("items") or []:
@@ -506,22 +467,21 @@ def bulk_dr(domains: list[str]) -> dict[str, int | None]:
 
 
 def backlinks_summary(target: str) -> dict:
-    res = _call("POST", "/backlinks/summary/live", [{"target": _dom(target), "include_subdomains": True}], "Backlinks", 24 * 3)
+    res = _call("POST", "/backlinks/summary/live", [{"target": target, "include_subdomains": True}], "Backlinks", 24 * 3)
     s = res[0] if res else {}
-    return {"found": bool(s) and not s.get("empty"),  # False: DataForSEO has no link data for this site (not the same as "0 links")
-            "rank": s.get("rank"), "dr": _dr(s.get("rank")), "backlinks": s.get("backlinks") or 0, "referring_domains": s.get("referring_domains") or 0,
+    return {"rank": s.get("rank"), "dr": _dr(s.get("rank")), "backlinks": s.get("backlinks") or 0, "referring_domains": s.get("referring_domains") or 0,
             "referring_ips": s.get("referring_ips") or 0, "nofollow_domains": s.get("referring_domains_nofollow") or 0,
             "broken": s.get("broken_backlinks") or 0, "spam_score": s.get("backlinks_spam_score")}
 
 
 def referring_domains(target: str, limit_: int = 200) -> list[dict]:
-    res = _call("POST", "/backlinks/referring_domains/live", [{"target": _dom(target), "limit": min(limit_, 1000), "order_by": ["rank,desc"]}], "Backlinks", 24 * 3)
+    res = _call("POST", "/backlinks/referring_domains/live", [{"target": target, "limit": limit_, "order_by": ["rank,desc"]}], "Backlinks", 24 * 3)
     return [{"domain": it.get("domain"), "rank": it.get("rank"), "dr": _dr(it.get("rank")), "backlinks": it.get("backlinks"), "first_seen": (it.get("first_seen") or "")[:10]}
             for it in ((res[0].get("items") if res else None) or [])]
 
 
 def backlinks(target: str, limit_: int = 200) -> list[dict]:
-    res = _call("POST", "/backlinks/backlinks/live", [{"target": _dom(target), "limit": min(limit_, 1000), "mode": "one_per_domain", "order_by": ["rank,desc"]}],
+    res = _call("POST", "/backlinks/backlinks/live", [{"target": target, "limit": limit_, "mode": "one_per_domain", "order_by": ["rank,desc"]}],
                 "Backlinks", 24 * 3)
     return [{"url_from": it.get("url_from"), "domain_from": it.get("domain_from"), "url_to": it.get("url_to"), "anchor": it.get("anchor"),
              "dofollow": it.get("dofollow"), "rank": it.get("rank"), "dr": _dr(it.get("domain_from_rank")), "first_seen": (it.get("first_seen") or "")[:10]}
@@ -531,8 +491,7 @@ def backlinks(target: str, limit_: int = 200) -> list[dict]:
 def new_lost(target: str, days: int = 90) -> dict:
     """Links and linking sites won and lost: a weekly timeline plus the latest new and lost links (strongest first)."""
     import datetime as _dt
-    target = _dom(target)  # the API refuses "www." and "https://"
-    today = _dt.datetime.now(_dt.timezone.utc).date()  # DataForSEO dates are UTC; date_to may not be later than their today
+    today = _dt.date.today()
     since = (today - _dt.timedelta(days=days)).isoformat()
     res = _call("POST", "/backlinks/timeseries_new_lost_summary/live",
                 [{"target": target, "date_from": since, "date_to": today.isoformat(), "group_range": "week", "include_subdomains": True}],
@@ -553,45 +512,25 @@ def new_lost(target: str, days: int = 90) -> dict:
 
 
 def link_gap(you: str, competitors_: list[str], limit_: int = 200) -> list[dict]:
-    """Sites linking to your competitors but not to you.
-
-    DataForSEO's domain_intersection only returns sites that link to EVERY target in one request, so with several
-    competitors it would come back almost empty. Each competitor is asked on its own and the answers are merged:
-    a site linking to any of them counts, and the ones linking to more of them come first."""
-    comps = [c for c in dict.fromkeys(_dom(c) for c in competitors_) if c and c != _dom(you)][:5]
-    found: dict[str, dict] = {}
-    errors = []
-    for c in comps:
-        try:
-            res = _call("POST", "/backlinks/domain_intersection/live", [{"targets": {"1": c}, "exclude_targets": [_dom(you)], "limit": min(limit_, 1000),
-                                                                       "order_by": ["1.rank,desc"]}], "Backlink gap", 24 * 3)
-        except DFSError as e:
-            errors.append(e)
-            if "limit" in str(e) or "balance" in str(e).lower() or "subscription" in str(e):
-                break  # nothing else would work either
-            continue
-        for it in ((res[0].get("items") if res else None) or []):
-            hit = (it.get("domain_intersection") or {}).get("1") or {}
-            d = _dom(hit.get("target") or hit.get("domain") or "")  # the linking site's name is in "target"
-            if not d:
-                continue
-            row = found.setdefault(d, {"domain": d, "rank": hit.get("rank"), "links_to": []})
-            row["rank"] = max(row["rank"] or 0, hit.get("rank") or 0) or None
-            if c not in row["links_to"]:
-                row["links_to"].append(c)
-    if errors and not found:
-        raise errors[0]
-    return sorted(found.values(), key=lambda r: (-len(r["links_to"]), -(r["rank"] or 0)))[:limit_]
+    """Sites linking to your competitors but not to you."""
+    targets = {str(i + 1): c for i, c in enumerate(competitors_[:5])}
+    res = _call("POST", "/backlinks/domain_intersection/live", [{"targets": targets, "exclude_targets": [you], "limit": limit_,
+                                                               "order_by": ["1.rank,desc"]}], "Backlink gap", 24 * 3)
+    out = []
+    for it in ((res[0].get("items") if res else None) or []):
+        di = it.get("domain_intersection") or {}
+        first = next(iter(di.values()), {}) if di else {}
+        out.append({"domain": first.get("domain") or it.get("domain"), "rank": first.get("rank"),
+                    "links_to": [targets[k] for k in di if k in targets]})
+    return out
 
 
 # ---- AI answers (ChatGPT / Perplexity with live web search) through DataForSEO's LLM Responses API -------------
 LLM_PREFER = {"chat_gpt": ["gpt-4.1-mini", "gpt-4o-mini", "gpt-4.1", "gpt-4o"], "perplexity": ["sonar", "sonar-pro"],
               # cheap, current models first; matched as a prefix against the model list DataForSEO returns
-              "claude": ["claude-haiku-4-5", "claude-haiku-4", "claude-3-5-haiku", "claude-sonnet-4-5", "claude-sonnet-4"],
-              "gemini": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite", "gemini-1.5-flash"]}
+              "claude": ["claude-haiku-4", "claude-3-5-haiku", "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet"],
+              "gemini": ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro", "gemini-1.5-flash"]}
 LLM_PLATFORMS = ("chat_gpt", "perplexity", "claude", "gemini")
-_LLM_CHEAP = ("haiku", "flash", "mini", "sonar")  # when none of the names above exist any more, still never fall onto a top-price model
-_LLM_DEAR = ("opus", "fable", "-pro", "o1", "o3", "deep-research", "gpt-5")
 
 
 def llm_models(platform: str) -> list[dict]:
@@ -623,11 +562,7 @@ def _llm_model(platform: str) -> str | None:
         hit = next((m for m in web if m.startswith(want + "-") and "reason" not in m), None)
         if hit:
             return hit
-    cheap = [m for m in web if any(c in m for c in _LLM_CHEAP) and not any(d in m for d in _LLM_DEAR) and "reason" not in m]
-    if cheap:
-        return cheap[0]
-    plain = [m for m in web if not any(d in m for d in _LLM_DEAR)]  # one answer from a top model can cost 50 cents
-    return (plain or web)[0] if web else (LLM_PREFER.get(platform) or [None])[0]
+    return web[0] if web else (LLM_PREFER.get(platform) or [None])[0]
 
 
 def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, list[dict]]:
@@ -635,14 +570,11 @@ def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, li
     where the model supports it. Returns (answer, [{url, title}])."""
     if platform not in LLM_PLATFORMS:
         raise DFSError(f"Unknown AI platform: {platform}")
-    task = {"user_prompt": prompt[:500]}
-    if platform != "perplexity":  # Perplexity always searches the web and has no such switch
-        task["web_search"] = True
+    task = {"user_prompt": prompt[:500], "web_search": True}
     m = _llm_model(platform)
-    if not m:
-        raise DFSError(f"DataForSEO lists no {platform} model right now. Try again later.")  # model_name is required
-    task["model_name"] = m
-    if platform != "gemini":  # Gemini has no country setting
+    if m:
+        task["model_name"] = m
+    if platform == "chat_gpt":
         task["web_search_country_iso_code"] = country
     try:
         res = _call("POST", f"/ai_optimization/{platform}/llm_responses/live", [task], "AI answers (" + platform + ")", 24 * 6)
@@ -650,7 +582,6 @@ def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, li
         if "web_search" not in str(e).lower() and "web search" not in str(e).lower():
             raise
         task.pop("web_search", None)  # this model can't browse: ask it from its own knowledge instead
-        task.pop("web_search_country_iso_code", None)  # only allowed together with web_search
         res = _call("POST", f"/ai_optimization/{platform}/llm_responses/live", [task], "AI answers (" + platform + ")", 24 * 6)
     text, srcs = [], []
     for r in res or []:
@@ -661,10 +592,8 @@ def llm_answer(platform: str, prompt: str, country: str = "US") -> tuple[str, li
                 if s.get("text"):
                     text.append(s["text"])
                 for a in s.get("annotations") or []:
-                    # Gemini's "url" is a Google redirect link; the real page is in "direct_url"
-                    u = a.get("direct_url") or a.get("url")
-                    if u:
-                        srcs.append({"url": u, "title": a.get("title")})
+                    if a.get("url"):
+                        srcs.append({"url": a["url"], "title": a.get("title")})
         for sr in r.get("search_results") or []:
             if sr.get("url"):
                 srcs.append({"url": sr["url"], "title": sr.get("title")})
@@ -706,7 +635,7 @@ def area_label(name: str) -> str:
 
 def local_volumes(keywords: list[str], area: str, language: str = "en") -> dict[str, dict]:
     """Monthly Google searches made from inside one place (city, ZIP, county...) — Google Ads data, one request per 1,000 keywords."""
-    kws = [k for k in dict.fromkeys(k.strip().lower() for k in keywords if k and k.strip()) if ads_ok(k)][:1000]
+    kws = [k for k in dict.fromkeys(k.strip().lower() for k in keywords if k and k.strip()) if len(k) <= 80][:1000]
     if not kws:
         return {}
     res = _call("POST", "/keywords_data/google_ads/search_volume/live",
@@ -725,20 +654,10 @@ def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[di
         else:
             if not ready():
                 raise DFSError("Add your DataForSEO login in Settings first.")
-            try:
-                r = http.get(BASE + f"/serp/google/locations/{iso}", auth=creds(), timeout=120)
-                d = r.json()
-            except (httpx.HTTPError, ValueError) as e:
-                raise DFSError(f"Couldn't load the list of places from DataForSEO: {e}") from e
-            if r.status_code == 401:
-                raise DFSError(ERRORS[40100])
-            if not isinstance(d, dict) or d.get("status_code") != 20000:
-                raise DFSError(_err(d if isinstance(d, dict) else {}))
-            res = ((d.get("tasks") or [{}])[0] or {}).get("result") or []
+            r = http.get(BASE + f"/serp/google/locations/{iso}", auth=creds(), timeout=120)
+            res = ((r.json().get("tasks") or [{}])[0] or {}).get("result") or []
             rows = [(x["location_code"], x["location_name"], x.get("location_type") or "") for x in res
                     if (x.get("location_type") or "") in AREA_TYPES]
-            if not rows:  # a failed answer must not be saved as "this country has no towns" for a month
-                raise DFSError("DataForSEO sent back an empty list of places. Try again in a minute.")
             db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (ck, time.time(), json.dumps(rows)))
         _AREAS[iso] = rows
     if not limit_:

@@ -164,13 +164,6 @@ def build(pid: int, user: dict) -> dict:
         else:
             add(f"reviews_load:{b['id']}", "low", "Local", f"Open Local SEO → Reviews for {b['title']}", "Load your reviews so they can be answered.", "", "#/local")
 
-    try:  # pages and posts the owner added from Content ideas
-        from . import ideas
-        for t in ideas.plan_tasks(pid):
-            add(**t)
-    except Exception as e:  # noqa: BLE001
-        print(f"[plan] content ideas: {e}")
-
     done = {r["task_key"]: r["done"] for r in db.query("SELECT task_key, done FROM plan_done WHERE project_id=?", (pid,))}
     for t in tasks:
         t["done"] = t["key"] in done

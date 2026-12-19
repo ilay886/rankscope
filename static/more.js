@@ -61,7 +61,6 @@ async function projectAIVis(pr, el) {
         <div class="value accent">${s.score}<span style="font-size:14px;color:var(--ink-3)">/100</span></div><div class="note"><span class="chip ${s.score >= 50 ? "transactional" : s.score >= 25 ? "warning" : ""}">${esc(s.score_label)}</span>${s.trend.length > 1 && s.trend[s.trend.length - 2].score != null ? ` ${s.score - s.trend[s.trend.length - 2].score >= 0 ? "▲" : "▼"} ${Math.abs(s.score - s.trend[s.trend.length - 2].score)} vs last check` : ""}</div></div>` : ""}
       ${kpi("AI share of voice", s.share != null ? s.share + "%" : "—", "of AI answers mention you", true)}
       ${Object.entries(ENG).filter(([k]) => s.by_engine[k]).map(([k, l]) => kpi(l, s.by_engine[k].share + "%", `score ${s.by_engine[k].score} · ${s.by_engine[k].cited} link to your site`)).join("")}
-      ${Object.entries(ENG).filter(([k]) => s.missing && s.missing[k]).map(([k, l]) => kpi(l, "No answer", "did not answer in the last check, so it is left out of the score")).join("")}
       ${s.sentiment && (s.sentiment.positive + s.sentiment.neutral + s.sentiment.negative) ? kpi("Tone when named", `${s.sentiment.positive}👍 ${s.sentiment.neutral}😐 ${s.sentiment.negative}👎`, "positive · neutral · negative") : ""}
       ${kpi("Last check", s.last_check ? ago(s.last_check) : "never", "re-checked every week")}</div>
     <div class="grid g2" style="grid-template-columns:1.5fr 1fr"><div class="card"><div class="card-head"><h2>Questions customers ask AI</h2><div style="display:flex;gap:6px"><button class="btn secondary small" id="avEdit">Edit questions</button><button class="btn small" id="avRun" ${s.ai ? "" : "disabled"}>Check now</button></div></div>
@@ -175,8 +174,7 @@ async function syncCenter(b, el) {
 // ===== DataForSEO: Domain Overview market data =====
 function marketBlock(r) {
   const m = r.market, o = m.overview;
-  if (o.found === false) return `<div class="card vol-note" style="margin-bottom:16px"><b>No estimate for ${esc(r.domain)}.</b> DataForSEO has no data on this site yet. This is common for small local sites. It does not mean the site gets no visits.${r.gsc && !r.gsc.error ? " Use the Google Search Console numbers above." : ""}</div>`;
-  return `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Estimate: Google organic search · ${esc(r.domain)}</h2><span class="muted" style="font-size:12px">Estimated by DataForSEO for ${esc(locName(loc().location))} as a whole. Not real counts.${r.gsc && !r.gsc.error ? " For this site, trust the Search Console numbers above." : ""}</span></div>
+  return `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>${GLOGO} Google organic search · ${esc(r.domain)}</h2><span class="muted" style="font-size:12px">Google data via DataForSEO · ${esc(locName(loc().location))}</span></div>
     <div class="kpis">${kpi("Organic keywords", fmt(o.keywords), `${fmt(o.top10)} in the top 10`, true)}${kpi("Est. traffic / month", fmt(o.traffic))}${kpi("Traffic value", "$" + fmt(o.traffic_value), "cost of this traffic in Google Ads")}
       ${kpi("Top 3", fmt(o.top3))}${kpi("Paid keywords", fmt(o.paid_keywords), o.paid_traffic ? fmt(o.paid_traffic) + " paid visits" : "")}</div>
     <div class="grid g2" style="grid-template-columns:1.5fr 1fr">${m.history.length > 1 ? `<div><b style="font-size:13px">Traffic &amp; keywords over time</b><div class="chart-box" style="height:200px"><canvas id="mkh"></canvas></div></div>` : "<div></div>"}
@@ -185,7 +183,6 @@ function marketBlock(r) {
 }
 function marketCharts(r) {
   const m = r.market;
-  if (!$("#mkp")) return;  // no estimate was drawn (DataForSEO has no data on this site)
   if (m.history.length > 1 && $("#mkh")) charts.push(new Chart($("#mkh"), { type: "line", data: { labels: m.history.map((h) => h.date), datasets: [
     { label: "Traffic", data: m.history.map((h) => h.traffic), borderColor: "#ff642d", tension: .3, pointRadius: 0, yAxisID: "y" },
     { label: "Keywords", data: m.history.map((h) => h.keywords), borderColor: "#2f6fec", tension: .3, pointRadius: 0, yAxisID: "y1" }] },

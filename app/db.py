@@ -335,7 +335,6 @@ MIGRATIONS = [
     ("users", "email_alerts", "INTEGER NOT NULL DEFAULT 1"),
     ("users", "team_id", "INTEGER"),
     ("projects", "rank_area", "TEXT"),
-    ("projects", "rank_note", "TEXT"),  # JSON: what went wrong in the last ranking check {ts, checked, total, errors}
     ("rank_history", "pack", "INTEGER"),
     ("rank_history", "source", "TEXT"),  # google | gsc | web: positions from different sources aren't compared
     ("users", "last_login", "REAL"),
@@ -355,18 +354,6 @@ MIGRATIONS = [
     ("link_prospects", "sender", "TEXT"),  # outreach Gmail account that emailed them
     ("link_prospects", "message_id", "TEXT"),  # first email's Message-ID, so the follow-up threads under it
     ("link_emails", "sender", "TEXT"),
-]
-
-
-# Indexes for the lists Home and the project pages read on every visit (made after MIGRATIONS:
-# some of these columns are added there).
-INDEXES = [
-    ("idx_projects_user", "projects(user_id, created)"),
-    ("idx_audits_user", "audits(user_id, created)"),
-    ("idx_searches_user", "searches(user_id, ts)"),
-    ("idx_keyword_lists_user", "keyword_lists(user_id)"),
-    ("idx_alerts_unread", "alerts(user_id, is_read)"),
-    ("idx_alerts_project", "alerts(project_id, is_read)"),
 ]
 
 
@@ -404,8 +391,6 @@ def conn() -> sqlite3.Connection:
                 cols = {r[1] for r in _conn.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
                     _conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
-            for name, on in INDEXES:
-                _conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {on}")
             _conn.commit()
         return _conn
 

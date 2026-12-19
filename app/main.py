@@ -16,9 +16,8 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech, twostep
+from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
 from .auth import current_user
-from . import web
 
 LOCATIONS = [
     {"code": 2840, "gl": "us", "name": "United States", "lang": "en"},
@@ -72,27 +71,6 @@ app = FastAPI(title="RankScope", lifespan=lifespan, docs_url=None if _online els
               redoc_url=None, openapi_url=None if _online else "/openapi.json")
 
 
-# What the pages may load. Scripts: only RankScope's own files (no inline scripts or onclick="" attributes,
-# so injected text can never run as code). Styles: own files, Google Fonts, and style="" attributes (used all
-# over the pages). Pictures: anywhere (map tiles, site logos, previews). Requests: only back to RankScope.
-CSP = "; ".join([
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https: http:",
-    "media-src 'self' data: blob:",
-    "connect-src 'self'",
-    "worker-src 'self'",
-    "manifest-src 'self'",
-    "frame-src 'self'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-])
-
-
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
@@ -100,9 +78,6 @@ async def security_headers(request: Request, call_next):
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "same-origin")
-    h.setdefault("Permissions-Policy", "camera=(), microphone=(), payment=(), usb=()")
-    if request.url.path not in ("/docs", "/docs/oauth2-redirect"):  # the local-only API docs page loads its own scripts
-        h.setdefault("Content-Security-Policy", CSP)
     if config.SECURE_COOKIES:
         h.setdefault("Strict-Transport-Security", "max-age=31536000")
     if request.url.path.startswith("/api/"):
@@ -132,14 +107,7 @@ class _SavedAt:
 
 
 app.add_middleware(_SavedAt)
-web.install(app)  # gzip, see app/web.py
-app.include_router(twostep.router)
 User = Depends(current_user)
-
-# Tools that live in their own files, each with its own routes: keyword gap, weekly ranking alerts, content ideas, wins and losses.
-from . import ideas, kwgap, rankalerts, winloss  # noqa: E402
-for _tool in (kwgap, rankalerts, ideas, winloss):
-    app.include_router(_tool.router)
 
 
 @app.exception_handler(google.GoogleError)
@@ -199,7 +167,6 @@ class SignupIn(BaseModel):
 class LoginIn(BaseModel):
     email: str
     password: str
-    code: str = ""  # two-step sign-in: the 6-digit code from the app, or a backup code
 
 
 def _set_cookie(resp: Response, token: str) -> None:
@@ -243,9 +210,6 @@ def login(body: LoginIn, request: Request, response: Response):
     if not u:
         time.sleep(0.5)
         raise HTTPException(400, "Wrong email or password")
-    ask = twostep.check_login(u, body.code)
-    if ask:  # the password was right; now the page asks for the code
-        return ask
     _set_cookie(response, auth.create_session(u["id"]))
     return {"ok": True}
 
@@ -318,7 +282,7 @@ def list_users(user=User):
     _admin(user)
     rows = db.query("SELECT id, email, name, is_admin, created, last_login, team_id FROM users WHERE id=? OR team_id=? ORDER BY created",
                     (user["id"], user["id"]))
-    for r in twostep.mark(rows):
+    for r in rows:
         r["role"] = "owner" if r["id"] == user["id"] else "member"
     inv = db.query("SELECT email, created, expires FROM invites WHERE team_id=? AND expires>? ORDER BY created DESC",
                    (user["id"], time.time()))
@@ -494,7 +458,7 @@ def home(user=User):
     uid = user["id"]
     projects = db.query("SELECT * FROM projects WHERE user_id=? ORDER BY created DESC LIMIT 6", (uid,))
     for p in projects:
-        st = report.quick_stats(p["id"], 30)
+        st = report.rankings(p["id"], 30)["stats"]
         p.update({"keyword_count": st["tracked"], "top10": st["top10"], "avg_position": st["avg_position"], "visibility": st["visibility"]})
     audits = db.query("SELECT id, start_url, status, created, pages_crawled, health_score FROM audits "
                       "WHERE user_id=? ORDER BY created DESC LIMIT 5", (uid,))
@@ -638,7 +602,6 @@ def keyword_research(seed: str, location: int = DEF_LOC, language: str = DEF_LAN
 def serp(keyword: str, location: int = DEF_LOC, pages: int = Query(2, ge=1, le=3), area: str = "", user=User):
     _remember(user, "serp", keyword)
     area = _area(area, location)
-    warn = None
     if dfs.ready():
         try:
             r = dfs.serp(keyword.strip(), location, ai_overview=True, area=area)
@@ -647,8 +610,7 @@ def serp(keyword: str, location: int = DEF_LOC, pages: int = Query(2, ge=1, le=3
             if area:
                 raise HTTPException(400, str(e)) from e  # don't silently show country-wide results for a city search
             print(f"[dataforseo] {e}")
-            warn = f"These are not Google's results. Google couldn't be checked: {e}"
-    return {"items": freeweb.web_search(keyword.strip(), location, pages), "source": "DuckDuckGo (Bing index)", "warning": warn}
+    return {"items": freeweb.web_search(keyword.strip(), location, pages), "source": "DuckDuckGo (Bing index)"}
 
 
 # ---- domains (free, live) ------------------------------------------------------------
@@ -739,21 +701,19 @@ def domain_pages(domain: str, location: int = DEF_LOC, user=User):
     d = _domain(domain)
     _remember(user, "pages", d)
     site = _own_gsc(user, d)
-    warn = None
     if site:
         rep = google.gsc_report(user["id"], site, 28)
-        return {"domain": d, "source": "gsc", "items": rep["pages"], "start": rep["start"], "end": rep["end"]}
+        return {"domain": d, "source": "gsc", "items": rep["pages"]}
     if dfs.ready():
         try:
             return {"domain": d, "source": "google", "items": dfs.top_pages(d, location)}
         except dfs.DFSError as e:
             print(f"[dataforseo] {e}")
-            warn = f"Traffic estimates couldn't be loaded, so this is only the list of pages: {e}"
     pages = freeweb.sitemap_urls(d)
     if not pages:
         raise HTTPException(400, f"{d} doesn't publish a sitemap we could read, so its pages can't be listed.")
     pages.sort(key=lambda p: p.get("lastmod") or "", reverse=True)
-    return {"domain": d, "source": "sitemap", "warning": warn, "items": [{**p, "topic": freeweb.topic_phrase(p["url"])} for p in pages]}
+    return {"domain": d, "source": "sitemap", "items": [{**p, "topic": freeweb.topic_phrase(p["url"])} for p in pages]}
 
 
 class CompareIn(BaseModel):
@@ -891,16 +851,14 @@ def backlink_gap(body: LinkGapIn, user=User):
     if not comps:
         raise HTTPException(400, "Enter at least one competitor different from your domain")
     _remember(user, "linkgap", ",".join([you, *comps]))
-    warn = None
     if dfs.ready():
         try:
             items = dfs.link_gap(you, comps)
             return {"domain": you, "competitors": comps, "source": "backlinks", "items": [
                 {"domain": x["domain"], "rank": x["rank"], "pages": {c: f"https://{x['domain']}" for c in x["links_to"]}, "title": "", "url": f"https://{x['domain']}"}
-                for x in items if x.get("domain")]}
+                for x in items]}
         except dfs.DFSError as e:
             print(f"[dataforseo] {e}")
-            warn = f"The backlink database couldn't be read, so this list comes from a web search and is much shorter: {e}"
     mine = {r["domain"] for r in freeweb.mentions(you, body.location)}
     rows: dict[str, dict] = {}
     for c in comps:
@@ -910,7 +868,7 @@ def backlink_gap(body: LinkGapIn, user=User):
             row = rows.setdefault(r["domain"], {"domain": r["domain"], "pages": {}, "title": r["title"], "url": r["url"]})
             row["pages"][c] = r["url"]
     items = sorted(rows.values(), key=lambda r: -len(r["pages"]))
-    return {"domain": you, "competitors": comps, "items": items, "warning": warn}
+    return {"domain": you, "competitors": comps, "items": items}
 
 
 # ---- on-page checker --------------------------------------------------------------
@@ -1051,7 +1009,7 @@ def _comp_list(values: list[str], own: str) -> list[str]:
 def list_projects(user=User):
     projects = db.query("SELECT * FROM projects WHERE user_id=? ORDER BY created DESC", (user["id"],))
     for p in projects:
-        r = {"stats": report.quick_stats(p["id"], 30)}
+        r = report.rankings(p["id"], 30)
         p.update({"keyword_count": r["stats"]["tracked"], "top10": r["stats"]["top10"], "avg_position": r["stats"]["avg_position"],
                   "visibility": r["stats"]["visibility"], "checking": rank.is_checking(p["id"]),
                   "competitors": json.loads(p.get("competitors") or "[]"),
@@ -2822,7 +2780,7 @@ async def local_performance(bid: int, days: int = Query(90, ge=14, le=540), refr
 # ---- frontend ---------------------------------------------------------------------
 
 STATIC = config.BASE_DIR / "static"
-app.mount("/static", web.Static(directory=STATIC), name="static")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 # ---- AI assistant -----------------------------------------------------------------
@@ -4026,7 +3984,7 @@ async def geo_llms(pid: int, user=User):
 
 @app.get("/")
 def index():
-    return web.index(STATIC)
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/manifest.webmanifest")

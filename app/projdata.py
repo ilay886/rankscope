@@ -12,7 +12,6 @@ DAY = 86400
 KEEP_LISTS = 8          # full lists (keywords, pages, links…) kept per kind; the small numbers are kept forever
 MIN_MANUAL_GAP = 3600   # "Update now" at most once an hour per project
 RIVALS = 5              # competitor overviews per refresh (the project's own competitor list)
-KW_LIMIT, RD_LIMIT = 500, 200  # how many keywords / linking sites one saved copy holds
 
 # kind -> (label, fetch(project) -> data). Each kind is fetched on its own, so one failing (e.g. no Backlinks
 # subscription at DataForSEO) doesn't stop the rest.
@@ -131,8 +130,6 @@ def changes(pid: int) -> dict:
                 moved.append({**k, "was": a[kw]["position"], "change": a[kw]["position"] - k["position"]})
         out["keywords"] = {
             "since": old["fetched"],
-            # the saved list holds the top 500 only: on a bigger site "new" and "lost" can just mean "moved in or out of the list"
-            "partial": len(old["data"]) >= KW_LIMIT or len(new["data"]) >= KW_LIMIT,
             "new": sorted([k for kw, k in b.items() if kw not in a], key=lambda x: -(x.get("traffic") or 0))[:100],
             "lost": sorted([k for kw, k in a.items() if kw not in b], key=lambda x: -(x.get("traffic") or 0))[:100],
             "up": sorted([m for m in moved if m["change"] > 0], key=lambda x: -x["change"])[:100],
@@ -143,13 +140,11 @@ def changes(pid: int) -> dict:
         a = {r["domain"] for r in old["data"]}
         b = {r["domain"] for r in new["data"]}
         out["refdomains"] = {"since": old["fetched"], "new": [r for r in new["data"] if r["domain"] not in a],
-                             "lost": [r for r in old["data"] if r["domain"] not in b],
-                             # only the strongest 200 linking sites are saved: with more than that, a site can leave the list without removing its link
-                             "partial": len(old["data"]) >= RD_LIMIT or len(new["data"]) >= RD_LIMIT}
+                             "lost": [r for r in old["data"] if r["domain"] not in b]}
     for kind, keys in (("overview", ("traffic", "keywords", "top3", "top10", "traffic_value")),
                        ("backlinks", ("dr", "backlinks", "referring_domains", "broken"))):
         new, old = _two(pid, kind)
-        if new and old and new["data"].get("found", True) and old["data"].get("found", True):  # "no data" isn't a drop to zero
+        if new and old:
             out[kind] = {k: {"now": new["data"].get(k), "was": old["data"].get(k)} for k in keys}
     return out
 
@@ -161,8 +156,6 @@ def trend(pid: int) -> list[dict]:
                       "ORDER BY fetched", (pid,)):
         d = json.loads(r["data"])
         pt = pts.setdefault(r["fetched"], {"date": r["fetched"]})
-        if d.get("found") is False:
-            continue  # DataForSEO had nothing on the site that day: leave a gap, don't draw a fall to zero
         if r["kind"] == "overview":
             pt.update(traffic=d.get("traffic"), keywords=d.get("keywords"), top10=d.get("top10"))
         else:

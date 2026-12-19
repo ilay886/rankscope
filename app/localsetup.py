@@ -24,24 +24,23 @@ def searches(uid: int, domain: str) -> list[dict] | None:
     site = free.gsc_site_for(uid, domain)
     if not site:
         return None
-    end = google.gsc_last_day(uid, site)  # the last day Google has finished, so the 28 days are all there
+    end = date.today() - timedelta(days=2)
     start = (end - timedelta(days=27)).isoformat()
     rows = google._gsc_query(uid, site, start, end.isoformat(), ["query"], 5000)
     days = google._gsc_query(uid, site, start, end.isoformat(), ["date"], 100)
     shown = sum(d["impressions"] for d in days)
-    _totals[(uid, domain)] = {"clicks": sum(d["clicks"] for d in days), "impressions": shown, "start": start, "end": end.isoformat(),
+    _totals[(uid, domain)] = {"clicks": sum(d["clicks"] for d in days), "impressions": shown,
                               "position": round(sum(d["position"] * d["impressions"] for d in days) / shown, 1) if shown else None}
     out: dict[str, dict] = {}
     for r in rows:  # "a+b" and odd spaces are the same search typed by a tool
         k = " ".join(re.sub(r"[+,\u200b\u00a0]", " ", r["query"].lower()).split())
-        o = out.setdefault(k, {"query": k, "impressions": 0, "clicks": 0, "_p": 0.0, "_w": 0})
+        o = out.setdefault(k, {"query": k, "impressions": 0, "clicks": 0, "_p": 0.0})
         o["impressions"] += r["impressions"]
         o["clicks"] += r["clicks"]
         o["_p"] += r["position"] * max(1, r["impressions"])
-        o["_w"] += max(1, r["impressions"])  # divide by the same weights that were added up
     res = []
     for o in out.values():
-        res.append({"query": o["query"], "impressions": o["impressions"], "clicks": o["clicks"], "position": round(o["_p"] / o["_w"], 1)})
+        res.append({"query": o["query"], "impressions": o["impressions"], "clicks": o["clicks"], "position": round(o["_p"] / max(1, o["impressions"]), 1)})
     res.sort(key=lambda r: -r["impressions"])
     _cache[(uid, domain)] = (time.time(), res)
     return res
@@ -238,13 +237,9 @@ def apply(p: dict, area: str, device: str, keywords: list[str], replace: bool) -
 
 def google_numbers(uid: int, domain: str, keywords: list[str]) -> dict | None:
     """Google's own numbers for the site, and for each followed keyword. None: not in Search Console."""
-    try:
-        rows = searches(uid, domain)
-    except google.GoogleError as e:  # connected, but Google didn't answer: say so instead of hiding the card
-        return {"error": str(e)[:300]}
+    rows = searches(uid, domain)
     if rows is None:
         return None
     by = {r["query"]: r for r in rows}
-    norm = lambda k: " ".join(re.sub(r"[+,\u200b\u00a0]", " ", k.lower()).split())  # noqa: E731 - the same clean-up as searches()
-    return {**_totals.get((uid, domain), {}), "source": "gsc", "searches": len(rows), "page1": sum(r["position"] <= 10 for r in rows), "top": rows[:100],
-            "keywords": {k.lower(): by[norm(k)] for k in keywords if norm(k) in by}}
+    return {**_totals[(uid, domain)], "searches": len(rows), "page1": sum(r["position"] <= 10 for r in rows), "top": rows[:100],
+            "keywords": {k: by[k] for k in (x.lower() for x in keywords) if k in by}}

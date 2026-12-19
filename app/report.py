@@ -3,22 +3,7 @@ import html as _h
 import json
 import time
 
-from . import db, free, google, notify, rank, tz
-
-
-def _page_key(url: str) -> str:
-    """http/https, www and a trailing slash are the same page: count it once."""
-    u = (url or "").strip()
-    u = u.split("#", 1)[0]
-    low = u.lower()
-    for pre in ("https://", "http://"):
-        if low.startswith(pre):
-            u = u[len(pre):]
-            break
-    if u.lower().startswith("www."):
-        u = u[4:]
-    host, _, path = u.partition("/")
-    return host.lower() + "/" + path.rstrip("/")
+from . import db, free, google, notify, rank
 
 
 def _ctr(pos: int) -> float:
@@ -33,19 +18,9 @@ def rankings(pid: int, days: int = 90) -> dict:
     kws = db.query("SELECT id, keyword, tags, volume FROM tracked_keywords WHERE project_id=? ORDER BY keyword", (pid,))
     week_ago = time.time() - 7 * 86400
     real = rank.real_only()
-    # Speed: one query for every keyword's history and one per competitor, instead of several per keyword
-    # (Home and the project list call this for each project).
-    hist_by: dict[int, list] = {}
-    for h in db.query("SELECT keyword_id, checked, position, url, aio, aio_cited, pack, source, features, held FROM rank_history "
-                      "WHERE keyword_id IN (SELECT id FROM tracked_keywords WHERE project_id=?) "
-                      f"AND checked>? AND {real} ORDER BY keyword_id, checked", (pid, since)):
-        hist_by.setdefault(h.pop("keyword_id"), []).append(h)
-    comp_pos = {c: {r["id"]: r["position"] for r in db.query(
-        "SELECT k.id, (SELECT position FROM competitor_ranks WHERE keyword_id=k.id AND domain=?"
-        + ("" if real == "1" else f" AND checked IN (SELECT checked FROM rank_history WHERE keyword_id=competitor_ranks.keyword_id AND {real})")
-        + " ORDER BY checked DESC LIMIT 1) position FROM tracked_keywords k WHERE k.project_id=?", (c, pid))} for c in comps}
     for k in kws:
-        hist = hist_by.get(k["id"], [])
+        hist = db.query("SELECT checked, position, url, aio, aio_cited, pack, source, features, held FROM rank_history "
+                        f"WHERE keyword_id=? AND checked>? AND {real} ORDER BY checked", (k["id"], since))
         last_f = next((h for h in reversed(hist) if h["features"] is not None), None)
         k["features"] = json.loads(last_f["features"]) if last_f else None
         k["held"] = json.loads(last_f["held"] or "[]") if last_f else None
@@ -62,16 +37,15 @@ def rankings(pid: int, days: int = 90) -> dict:
         same = [h for h in hist if not src or not h["source"] or h["source"] == src]  # don't compare across data sources
         prev = same[-2]["position"] if len(same) > 1 else None
         k["change"] = (prev - k["position"]) if (prev and k["position"]) else None
-        # "new" = wasn't in the results at the check before and is now; "lost" = was there and is gone.
-        # Without this both showed as "no change".
-        k["previous"] = prev
-        k["status"] = None if len(same) < 2 else "new" if (k["position"] and not prev) else "lost" if (prev and not k["position"]) else None
         wk = [h for h in same if h["checked"] <= week_ago]
         k["week_change"] = (wk[-1]["position"] - k["position"]) if (wk and wk[-1]["position"] and k["position"]) else None
         k["best"] = min((h["position"] for h in hist if h["position"]), default=None)
         k["competitors"] = {}
         for c in comps:
-            k["competitors"][c] = comp_pos[c].get(k["id"])
+            row = db.query_one("SELECT position FROM competitor_ranks WHERE keyword_id=? AND domain=?"
+                               + ("" if real == "1" else f" AND checked IN (SELECT checked FROM rank_history WHERE keyword_id=competitor_ranks.keyword_id AND {real})")
+                               + " ORDER BY checked DESC LIMIT 1", (k["id"], c))
+            k["competitors"][c] = row["position"] if row else None
     ranked = [k["position"] for k in kws if k["position"]]
     checked = [k["position"] for k in kws if k["history"]]  # None = checked but not found
 
@@ -89,16 +63,10 @@ def rankings(pid: int, days: int = 90) -> dict:
     daily: dict[str, dict] = {}
     for k in kws:
         for h in k["history"]:
-            d = tz.day(h["checked"])  # the business's day (New York), not the server's UTC day
+            d = time.strftime("%Y-%m-%d", time.localtime(h["checked"]))
             daily.setdefault(d, {})[k["id"]] = h["position"]
-    # A day when only some keywords were checked (new keywords added, or a check cut short by the spending limit)
-    # must not draw a jump: every other keyword keeps the last position it was seen at.
-    trend, known = [], {}
-    for d, v in sorted(daily.items()):
-        known.update(v)
-        vals = list(known.values())
-        trend.append({"date": d, "avg": avg(vals) if any(vals) else None, "visibility": vis(vals, len(vals)),
-                      "checked": len(v), "of": len(vals)})
+    trend = [{"date": d, "avg": avg(list(v.values())) if any(v.values()) else None,
+              "visibility": vis(list(v.values()), len(v))} for d, v in sorted(daily.items())]
 
     # Share of voice (Semrush-style): of all the clicks these searches get, roughly how many go to each site.
     # Each keyword is weighted by its monthly searches; without volumes every keyword counts the same.
@@ -121,7 +89,7 @@ def rankings(pid: int, days: int = 90) -> dict:
     pages: dict[str, dict] = {}
     for k in kws:
         if k["url"] and k["position"]:
-            e = pages.setdefault(_page_key(k["url"]), {"url": k["url"], "keywords": [], "volume": 0, "best": 100, "top10": 0})
+            e = pages.setdefault(k["url"], {"url": k["url"], "keywords": [], "volume": 0, "best": 100, "top10": 0})
             e["keywords"].append(k["keyword"])
             e["volume"] += k.get("volume") or 0
             e["best"] = min(e["best"], k["position"])
@@ -135,23 +103,6 @@ def rankings(pid: int, days: int = 90) -> dict:
         "tracked": len(kws), "top3": sum(1 for x in ranked if x <= 3), "top10": sum(1 for x in ranked if x <= 10),
         "top100": len(ranked), "avg_position": avg(checked) if ranked else None,
         "visibility": vis(ranked, len(kws)), "features_held": sum(len(k["held"] or []) for k in kws)}}
-
-
-def quick_stats(pid: int, days: int = 30) -> dict:
-    """The four numbers Home and the project list show for a project, the same as rankings(pid, days)["stats"]
-    gives, but read with one small query (each keyword's newest position) instead of the whole history.
-    tests/rs_test_speed.py checks the two stay equal."""
-    real = rank.real_only()
-    since = time.time() - days * 86400
-    rows = db.query(
-        f"SELECT (SELECT COUNT(*) FROM rank_history WHERE keyword_id=k.id AND checked>? AND {real}) n, "
-        f"(SELECT position FROM rank_history WHERE keyword_id=k.id AND checked>? AND {real} ORDER BY checked DESC, id DESC LIMIT 1) position "
-        "FROM tracked_keywords k WHERE k.project_id=?", (since, since, pid))
-    ranked = [r["position"] for r in rows if r["position"]]
-    checked = [r["position"] for r in rows if r["n"]]
-    return {"tracked": len(rows), "top10": sum(1 for x in ranked if x <= 10),
-            "avg_position": round(sum(x or 100 for x in checked) / len(checked), 1) if ranked else None,
-            "visibility": round(sum(_ctr(x) for x in ranked) / max(1, len(rows)) / 0.28 * 100, 1) if rows else 0}
 
 
 def dashboard(pid: int, user: dict) -> dict:
@@ -207,7 +158,7 @@ def weekly_report(pid: int, user: dict) -> dict:
                    for k in d["rankings"]["movers"])
     g = d["gsc"] if d["gsc"] and "totals" in d["gsc"] else None
     html = notify.wrap(
-        f"<h2 style='margin:0'>Weekly report · {_h.escape(str(p['name']))}</h2><p style='color:#5b6272'>{_h.escape(str(p['domain']))} · {tz.local().strftime('%B %d, %Y')}</p>"
+        f"<h2 style='margin:0'>Weekly report · {_h.escape(str(p['name']))}</h2><p style='color:#5b6272'>{_h.escape(str(p['domain']))} · {time.strftime('%B %d, %Y')}</p>"
         f"<table style='width:100%;border-collapse:collapse'><tr>"
         f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['visibility']}%</b><br><small>Visibility</small></td>"
         f"<td style='padding:10px;background:#f5f6f8'><b style='font-size:22px'>{st['top10']}</b><br><small>Keywords in top 10</small></td>"

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RankScope</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#14171f">
@@ -13,14 +13,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="RankScope">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-<!-- Charts, maps and QR codes are loaded by lazy.js only on the pages that use them -->
-<link rel="prefetch" href="/static/chart.umd.min.js" as="script">
-<meta name="rs-lib-chart" content="/static/chart.umd.min.js">
-<meta name="rs-lib-leaflet" content="/static/vendor/leaflet.js">
-<meta name="rs-lib-leaflet-css" content="/static/vendor/leaflet.css">
-<meta name="rs-lib-qrcode" content="/static/vendor/qrcode.js">
+<script src="/static/chart.umd.min.js"></script>
+<link rel="stylesheet" href="/static/vendor/leaflet.css">
+<script src="/static/vendor/leaflet.js"></script>
+<script src="/static/vendor/qrcode.js"></script>
 <link rel="stylesheet" href="/static/style.css?v=20261218a">
 <link rel="stylesheet" href="/static/theme.css?v=20261218a">
 </head>
@@ -48,7 +45,6 @@
       <a href="#/projects" data-view="projects"><i>▣</i>Projects</a>
       <a href="#/localsetup" data-view="localsetup"><i>📍</i>Local setup</a>
       <a href="#/alerts" data-view="alerts"><i>🔔</i>Alerts</a>
-      <a href="#/winloss" data-view="winloss"><i>🏆</i>Wins and losses</a>
       <div class="nav-label">Your website</div>
       <a href="#/gsc" data-view="gsc"><i>G</i>Search Console</a>
       <a href="#/ga" data-view="ga"><i>◔</i>Analytics</a>
@@ -63,7 +59,6 @@
       <a href="#/compare" data-view="compare"><i>⊞</i>Compare Domains</a>
       <a href="#/estimate" data-view="estimate"><i>📈</i>Competitor Traffic</a>
       <a href="#/gap" data-view="gap"><i>⇄</i>Content Gap</a>
-      <a href="#/kwgap" data-view="kwgap"><i>⚖</i>Keyword gap</a>
       <a href="#/ads" data-view="ads"><i>$</i>Advertising Research</a>
       <div class="nav-label">Keyword research</div>
       <a href="#/kwoverview" data-view="kwoverview"><i>🔎</i>Keyword Overview</a>
@@ -118,7 +113,6 @@
     </div>
     <div class="nav-sec" data-sec="content"><div class="sec-title">Content</div>
       <a href="#/content" data-view="content"><i>✍</i>Content Editor</a>
-      <a href="#/ideas" data-view="ideas"><i>🧠</i>Content ideas</a>
       <a href="#/topics" data-view="topics"><i>💡</i>Topic Research</a>
       <a href="#/strategy" data-view="strategy"><i>🧭</i>Keyword Strategy Builder</a>
       <div class="nav-label">Posts</div>
@@ -133,8 +127,6 @@
       <a class="proj-link" data-ptab="reports"><i>📄</i>Reports &amp; PDF</a>
       <a class="proj-link" data-ptab="plan"><i>✨</i>Action Plan</a>
       <div class="nav-label">All sites</div>
-      <a href="#/winloss" data-view="winloss"><i>🏆</i>Wins and losses</a>
-      <a href="#/rankalerts" data-view="rankalerts"><i>📬</i>Weekly ranking alerts</a>
       <a href="#/mapreport" data-view="mapreport"><i>🗺</i>Map report</a>
       <a href="#/sitehealth" data-view="sitehealth"><i>🩺</i>All sites health</a>
       <a href="#/alerts" data-view="alerts"><i>🔔</i>Alerts</a>
@@ -168,7 +160,6 @@
 </main>
 
 <div id="toast" class="toast hidden"></div>
-<script src="/static/lazy.js?v=20261218a"></script>
 <script src="/static/app.js?v=20261218a"></script>
 <script src="/static/ai.js?v=20261218a"></script>
 <script src="/static/more.js?v=20261218a"></script>
@@ -179,10 +170,5 @@
 <script src="/static/mysites.js?v=20261218a"></script>
 <script src="/static/sitereport.js?v=20261218a"></script>
 <script src="/static/localsetup.js?v=20261218a"></script>
-<script src="/static/kwgap.js?v=20261219a"></script>
-<script src="/static/rankalerts.js?v=20261219a"></script>
-<script src="/static/ideas.js?v=20261219a"></script>
-<script src="/static/winloss.js?v=20261219a"></script>
-<script src="/static/safety.js?v=20261218a"></script>
 </body>
 </html>

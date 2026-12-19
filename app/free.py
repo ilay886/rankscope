@@ -110,52 +110,22 @@ def gsc_site_for(user_id: int, domain: str) -> str | None:
     return exact[0] if exact else None
 
 
-GSC_COUNTRY = {2840: "usa", 2826: "gbr", 2124: "can", 2036: "aus", 2376: "isr", 2276: "deu", 2250: "fra", 2724: "esp", 2380: "ita",
-               2528: "nld", 2076: "bra", 2484: "mex", 2356: "ind", 2643: "rus", 2792: "tur", 2784: "are", 2682: "sau"}
-
-
-def gsc_country(location_code: int | None) -> str | None:
-    """Search Console's 3-letter country for a project's country, so searches from abroad don't blur the position."""
-    return GSC_COUNTRY.get(location_code or 0)
-
-
-def gsc_positions(user_id: int, site: str, keywords: list[str], country: str | None = None,
-                  device: str | None = None) -> dict[str, tuple[float, str]]:
+def gsc_positions(user_id: int, site: str, keywords: list[str]) -> dict[str, tuple[float, str]]:
     """Latest average Google position + ranking page for each keyword.
 
-    Uses the last 3 days Google has numbers for; keywords with no impressions in those days fall back to the last 28 days,
-    so a quiet few days isn't reported as "dropped out". Only keywords with no impressions in 28 days are missing.
-    country ("usa") and device ("mobile") narrow it to the people the project is about.
-
-    The position is Google's own average for the search (the number Search Console shows); the page is the one shown most."""
-    end = google.gsc_last_day(user_id, site)
+    Uses the last 3 days of data; keywords with no impressions in those days fall back to the last 28 days,
+    so a quiet few days isn't reported as "dropped out". Only keywords with no impressions in 28 days are missing."""
+    end = date.today() - timedelta(days=2)
     want = {k.lower() for k in keywords}
-    filters = []
-    if country:
-        filters.append({"dimension": "country", "operator": "equals", "expression": country.lower()})
-    if device in ("mobile", "desktop", "tablet"):
-        filters.append({"dimension": "device", "operator": "equals", "expression": device.upper()})
 
     def window(days: int, only: set[str]) -> dict[str, tuple[float, str]]:
-        s, e = (end - timedelta(days=days - 1)).isoformat(), end.isoformat()
-        # per search: Google's average position. (Adding up the per-page rows instead would count a search twice
-        # when two of your pages show together, and make the position look worse than it is.)
-        agg: dict[str, dict] = {}
-        for r in google._gsc_query(user_id, site, s, e, ["query"], 25000, filters or None):
+        rows = google._gsc_query(user_id, site, (end - timedelta(days=days - 1)).isoformat(), end.isoformat(), ["query", "page"], 25000)
+        best: dict[str, dict] = {}
+        for r in rows:
             q = r["query"].lower()
-            if q not in only:
-                continue
-            a = agg.setdefault(q, {"w": 0.0, "n": 0})  # "Roof Repair" and "roof repair" are one keyword here
-            n = max(1, r["impressions"])
-            a["w"] += r["position"] * n
-            a["n"] += n
-        top: dict[str, dict] = {}
-        if agg:
-            for r in google._gsc_query(user_id, site, s, e, ["query", "page"], 25000, filters or None):
-                q = r["query"].lower()
-                if q in agg and (q not in top or r["impressions"] > top[q]["impressions"]):
-                    top[q] = r
-        return {q: (round(a["w"] / a["n"], 1), (top.get(q) or {}).get("page")) for q, a in agg.items()}
+            if q in only and (q not in best or r["impressions"] > best[q]["impressions"]):
+                best[q] = r
+        return {q: (r["position"], r["page"]) for q, r in best.items()}
 
     out = window(3, want)
     missing = want - out.keys()

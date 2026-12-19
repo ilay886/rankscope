@@ -26,8 +26,6 @@ if not exist .venv\Scripts\uvicorn.exe (
 )
 REM After an update: install any newly required packages
 .venv\Scripts\python -c "import cryptography" >nul 2>&1 || .venv\Scripts\python -m pip install -q --disable-pip-version-check --prefer-binary -r requirements.txt || goto :fail
-REM Stronger password storage needs cryptography 44 or newer. If this update fails (no internet), RankScope still starts.
-.venv\Scripts\python -c "from cryptography.hazmat.primitives.kdf.argon2 import Argon2id" >nul 2>&1 || .venv\Scripts\python -m pip install -q --disable-pip-version-check --prefer-binary "cryptography>=44" tzdata >nul 2>&1
 if not exist .env copy .env.example .env >nul
 
 REM Already running in the background? Just open it.

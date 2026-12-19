@@ -218,12 +218,11 @@ async function requestsTab(b, el, p) {
     requestsTab(b, el, p);
   }));
   const link = "https://experts-crm.netlify.app/f.html?s=shmbnaobr&k=8604202e139d06023b8e3d04";
-  rsLib("qrcode").then(() => {  // the QR library is loaded only here (lazy.js)
-    if (!window.qrcode || !link || !$("#qr2")) return;
+  if (window.qrcode && link) {
     const q = qrcode(0, "M"); q.addData(link); q.make();
     $("#qr2").innerHTML = q.createImgTag(5, 8);
     $("#qrdl2").onclick = () => { const a = document.createElement("a"); a.href = q.createDataURL(10, 16); a.download = `${b.title}-review-qr.gif`; a.click(); };
-  }).catch(() => {});
+  }
   try {
     const w = await api(`/api/local/businesses/${b.id}/widget`);
     $("#wPrev").srcdoc = `<body style="margin:0">${w.html}</body>`;

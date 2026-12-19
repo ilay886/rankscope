@@ -16,7 +16,7 @@ function mySites() {
   const who = STATUS?.user?.email;  // never reuse the list after someone else logs in
   if (!msCache || msCache.who !== who || Date.now() - msCache.t > 300000) {
     const c = { t: Date.now(), who };
-    c.p = api("/api/mysites", { keep: true }).then((r) => r.items);
+    c.p = api("/api/mysites").then((r) => r.items);
     c.p.catch(() => { if (msCache === c) msCache = null; });  // failed or page changed: load again next time
     msCache = c;
   }

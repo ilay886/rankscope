@@ -32,8 +32,7 @@ def real_only() -> str:
 
 def _match(result_domain: str, target: str) -> bool:
     d = (result_domain or "").lower().removeprefix("www.")
-    target = dfs._dom(target)  # a project saved as "www.Site.com" or "https://site.com/" must still match
-    return bool(target) and (d == target or d.endswith("." + target))
+    return d == target or d.endswith("." + target)
 
 
 def find_position(keyword: str, project: dict) -> tuple[int | None, str | None]:
@@ -66,7 +65,7 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
         paid = dfs.ready()
         if dfs.over_budget():
             return {"status": "paused", "checked": 0, "errors": [PAUSED], "source": "google"}
-        stopped, failed = False, 0
+        stopped = False
         site = free.gsc_site_for(uid, project["domain"]) if uid and not paid else None  # with DataForSEO: real daily Google positions
         now = time.time()
         before = {k["id"]: _last_position(k["id"]) for k in kws}
@@ -75,10 +74,9 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
         gsc = {}
         if site and kws:
             try:
-                gsc = free.gsc_positions(uid, site, [k["keyword"] for k in kws], country=free.gsc_country(project["location_code"]),
-                                         device=project.get("device") if project.get("rank_area") else None)
+                gsc = free.gsc_positions(uid, site, [k["keyword"] for k in kws])
             except Exception as e:  # noqa: BLE001
-                errors.append(f"Search Console didn't answer, so positions came from a web search instead: {e}")
+                errors.append(str(e))
                 site = None
         if paid:
             _refresh_volumes(project, kws)
@@ -88,12 +86,6 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                 try:
                     sr = dfs.serp(k["keyword"], project["location_code"], device=project.get("device") or "desktop", ai_overview=True,
                                   area=project.get("rank_area") or None)
-                    if sr.get("empty") or not sr["items"]:
-                        # Google sent back a page with no results at all. Saving that would look like the site fell
-                        # out of Google, so keep the last real position and say the check didn't work.
-                        errors.append(f"{k['keyword']}: Google sent back an empty page, so the last position was kept.")
-                        failed += 1
-                        continue
                     results, aio, from_dfs = sr["items"], sr["ai_overview"], True
                     brand = (project.get("brand") or "").lower().strip()
                     pk = next((x for x in sr.get("local_pack") or [] if _match(x["domain"], project["domain"])
@@ -102,11 +94,9 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                     feats, held = serp_features(sr, project["domain"], bool(pk))
                 except dfs.DFSError as e:
                     errors.append(f"{k['keyword']}: {e}")
-                    failed += 1
                     if "limit" in str(e) or "balance" in str(e):
                         stopped = True  # don't fill the rest with positions from another search engine
                         break
-                    continue  # never fill a failed Google check with a position from another search engine
             if results is None and (not site or comps):
                 try:
                     results = freeweb.web_search(k["keyword"], project["location_code"], pages=1)
@@ -136,10 +126,6 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
         if not keyword_ids:
             done = now - max(0, every_h() - RETRY_H) * 3600 if stopped else now
             db.execute("UPDATE projects SET last_checked = ?, source = ? WHERE id = ?", (done, "google" if paid else "gsc" if site else "web", project_id))
-            # keep what went wrong, so the Rankings page can say it instead of quietly showing old or missing positions
-            db.execute("UPDATE projects SET rank_note = ? WHERE id = ?",
-                       (json.dumps({"ts": now, "checked": len(new_pos), "total": len(kws), "failed": failed, "stopped": stopped,
-                                    "errors": list(dict.fromkeys(errors))[:5]}) if errors else None, project_id))
             _drop_alerts(project, kws, before, new_pos)
         return {"status": "done", "checked": len(new_pos), "errors": errors[:5], "source": "google" if paid else "gsc" if site else "web"}
     finally:
@@ -237,12 +223,6 @@ def cannibalization(project: dict, uid: int | None, days: int = 30) -> list[dict
 
 
 def _drop_alerts(project, kws, before, after):
-    try:  # the weekly ranking digest (rankalerts.py) reports these changes when it is on, so they aren't sent twice
-        from . import rankalerts
-        if rankalerts.replaces_instant(project["id"]):
-            return
-    except Exception as e:  # noqa: BLE001
-        print(f"[rank alerts] {e}")
     drops, gains = [], []
     names = {k["id"]: k["keyword"] for k in kws}
     for kid, (new, new_src) in after.items():

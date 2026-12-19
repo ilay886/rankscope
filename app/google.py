@@ -343,31 +343,9 @@ def _gsc_query(uid, site, start, end, dims, limit=1000, filters=None):
              "position": round(r.get("position", 0), 1)} for r in d.get("rows", [])]
 
 
-_last_day: dict[tuple[int, str], tuple[float, date]] = {}
-
-
-def gsc_last_day(uid: int, site: str) -> date:
-    """The newest day Search Console has finished numbers for (usually 2-3 days back). Reports end on it, so a
-    "28 days" total really holds 28 days and isn't compared with a fuller earlier period. Remembered for an hour."""
-    hit = _last_day.get((uid, site))
-    if hit and time.time() - hit[0] < 3600:
-        return hit[1]
-    today = date.today()
-    out = today - timedelta(days=3)  # a safe guess when Google can't be asked
-    try:
-        rows = _gsc_query(uid, site, (today - timedelta(days=10)).isoformat(), today.isoformat(), ["date"], 20)
-        days = sorted(r["date"] for r in rows if r.get("date"))
-        if days:
-            out = date.fromisoformat(days[-1])
-    except (GoogleError, httpx.HTTPError, ValueError):
-        return out
-    _last_day[(uid, site)] = (time.time(), out)
-    return out
-
-
 def gsc_query_pages(uid: int, site: str, keywords: list[str], days: int = 28) -> list[dict]:
     """Which of your pages Google showed for each of these searches (query + page rows), lower-cased queries."""
-    end = gsc_last_day(uid, site)
+    end = date.today() - timedelta(days=2)
     start = end - timedelta(days=days - 1)
     want = {k.lower() for k in keywords}
     rows = _gsc_query(uid, site, start.isoformat(), end.isoformat(), ["query", "page"], 5000)
@@ -375,7 +353,7 @@ def gsc_query_pages(uid: int, site: str, keywords: list[str], days: int = 28) ->
 
 
 def gsc_report(uid: int, site: str, days: int = 28) -> dict:
-    end = gsc_last_day(uid, site)  # GSC data lags 2-3 days: end on the last day Google has finished
+    end = date.today() - timedelta(days=2)  # GSC data lags ~2 days
     start = end - timedelta(days=days - 1)
     pstart, pend = start - timedelta(days=days), start - timedelta(days=1)
     s, e, ps, pe = start.isoformat(), end.isoformat(), pstart.isoformat(), pend.isoformat()
@@ -400,7 +378,7 @@ def gsc_report(uid: int, site: str, days: int = 28) -> dict:
                       key=lambda q: -q["impressions"])[:100]
     low_ctr = sorted([q for q in queries if q["position"] <= 5 and q["impressions"] >= 50 and q["ctr"] < 3],
                      key=lambda q: -q["impressions"])[:50]
-    return {"site": site, "start": s, "end": e, "days": days, "source": "gsc", "totals": tot(daily), "previous": tot(prev_daily),
+    return {"site": site, "start": s, "end": e, "totals": tot(daily), "previous": tot(prev_daily),
             "daily": sorted(daily, key=lambda r: r["date"]), "queries": queries, "pages": pages,
             "countries": countries, "devices": devices, "striking": striking, "low_ctr": low_ctr}
 
