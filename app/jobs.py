@@ -24,6 +24,11 @@ def run_due() -> None:
         cutoff = now - rank.every_h() * 3600
         for p in db.query("SELECT id FROM projects WHERE last_checked IS NULL OR last_checked < ?", (cutoff,)):
             rank.check_project(p["id"])
+    try:  # weekly ranking changes: one notice and email per project, after its check
+        from . import rankalerts
+        rankalerts.tick(now)
+    except Exception as e:  # noqa: BLE001
+        print(f"[rank alerts] {e}")
     for m in db.query("SELECT id, interval_h, last_check FROM monitors WHERE paused=0"):
         if not m["last_check"] or now - m["last_check"] > m["interval_h"] * 3600:
             monitor.check(m["id"])

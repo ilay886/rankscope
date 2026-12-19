@@ -109,6 +109,11 @@ class _SavedAt:
 app.add_middleware(_SavedAt)
 User = Depends(current_user)
 
+# Tools that live in their own files, each with its own routes: keyword gap, weekly ranking alerts, content ideas, wins and losses.
+from . import ideas, kwgap, rankalerts, winloss  # noqa: E402
+for _tool in (kwgap, rankalerts, ideas, winloss):
+    app.include_router(_tool.router)
+
 
 @app.exception_handler(google.GoogleError)
 async def google_error(_req, exc: google.GoogleError):
