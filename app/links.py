@@ -72,8 +72,8 @@ def find(pid: int, user: dict) -> dict:
 
     def check(m):
         try:
-            r = freeweb.http.get(m["url"], timeout=15)
-            return m, (r.status_code < 400 and not _links_to(r.text, own))
+            status, text = _page(m["url"])
+            return m, (status < 400 and not _links_to(text, own))
         except Exception:  # noqa: BLE001
             return m, False
     ment = [m for m in ment if not _skip(m["domain"], own, comps)][:25]
@@ -119,14 +119,31 @@ def find(pid: int, user: dict) -> dict:
     return {"added": added, "notes": list(dict.fromkeys(notes))[:3]}
 
 
+PAGE_MAX = 1_500_000  # bytes of one page we read for outreach; a huge file (a big sitemap, a download) must never fill the memory
+
+
+def _page(url: str) -> tuple[int, str]:
+    """One web page as text: only HTML or plain text, never more than PAGE_MAX bytes, never longer than 20 seconds."""
+    start = time.time()
+    with freeweb.http.stream("GET", url, timeout=15) as r:
+        ctype = (r.headers.get("content-type") or "").lower()
+        if ctype and "html" not in ctype and "text/plain" not in ctype:
+            return r.status_code, ""
+        buf = bytearray()
+        for chunk in r.iter_bytes():
+            buf += chunk
+            if len(buf) >= PAGE_MAX or time.time() - start > 20:
+                break
+        return r.status_code, bytes(buf[:PAGE_MAX]).decode(r.encoding or "utf-8", "replace")
+
+
 def contact(prospect_id: int) -> dict:
     pr = db.query_one("SELECT * FROM link_prospects WHERE id=?", (prospect_id,))
     base = f"https://{pr['domain']}/"
     emails, contact_url, lang = [], None, None
     pages = [pr["url"], base]
     try:
-        r = freeweb.http.get(base, timeout=15)
-        soup = BeautifulSoup(r.text, _PARSER)
+        soup = BeautifulSoup(_page(base)[1], _PARSER)
         lang = (soup.html.get("lang") if soup.html else None) or None
         for a in soup.find_all("a", href=True):
             t = (a.get_text(" ", strip=True) + " " + a["href"]).lower()
@@ -138,7 +155,7 @@ def contact(prospect_id: int) -> dict:
         pass
     for u in list(dict.fromkeys(pages))[:6]:
         try:
-            html = freeweb.http.get(u, timeout=15).text
+            html = _page(u)[1]
         except Exception:  # noqa: BLE001
             continue
         for e in EMAIL_RE.findall(html) + re.findall(r'mailto:([^"\'?>\s]+)', html):
@@ -158,7 +175,7 @@ def draft(prospect_id: int, user: dict, followup: bool = False) -> dict:
         contact(prospect_id)
         pr = db.query_one("SELECT * FROM link_prospects WHERE id=?", (prospect_id,))
     try:
-        page = BeautifulSoup(freeweb.http.get(pr["url"], timeout=15).text, _PARSER).get_text(" ", strip=True)[:3000]
+        page = BeautifulSoup(_page(pr["url"])[1], _PARSER).get_text(" ", strip=True)[:3000]
     except Exception:  # noqa: BLE001
         page = ""
     sender = user.get("name") or ""
@@ -383,7 +400,7 @@ def verify(pid: int) -> int:
         else:
             for u in dict.fromkeys([r["url"], f"https://{r['domain']}/"]):
                 try:
-                    h = freeweb.http.get(u, timeout=15).text
+                    h = _page(u)[1]
                     if _links_to(h, own):
                         live = u
                         break

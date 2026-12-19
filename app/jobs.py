@@ -57,6 +57,8 @@ def run_due() -> None:
     if ai.ready() and not outreach._problem():
         for p in db.query("SELECT * FROM projects WHERE link_auto=1 AND (link_auto_last IS NULL OR link_auto_last < ?)", (now - 20 * 3600,)):
             u = db.query_one("SELECT * FROM users WHERE id=?", (p["user_id"],))
+            # mark it first: if a run ever takes the whole app down, it must not start again on every restart
+            db.execute("UPDATE projects SET link_auto_last=? WHERE id=?", (now, p["id"]))
             try:
                 links.auto_run(p["id"], u)
             except Exception as e:  # noqa: BLE001
