@@ -3998,5 +3998,5 @@ def service_worker():
 
 
 @app.get("/healthz")
-def healthz():
+async def healthz():  # async on purpose: it must answer even when every worker thread is busy
     return {"ok": True}

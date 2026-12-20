@@ -25,7 +25,9 @@ TYPES = {"competitor": "Links to your competitors", "mention": "Mentions you wit
          "guest": "Accepts guest articles", "local": "Local site or blog", "broken": "Has a broken link you can replace",
          "ai_cited": "Cited by AI answers"}
 DAILY_SEND_CAP = 25
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Bounded on purpose. The old open-ended pattern took seconds on a long unbroken run of letters (an image embedded in the
+# page as text), and a regex holds the whole app while it runs: the health check timed out and the service restarted.
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,24}")
 
 
 def _skip(domain: str, own: str, comps: list[str]) -> bool:
