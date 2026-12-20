@@ -61,7 +61,7 @@ async function srOpen(id) {
   let d;
   try { d = await api(`/api/site-reports/${id}`); } catch (e) { if (seq === navSeq) box.innerHTML = errorBox(e); return; }
   const ideas = d.data.sites.flatMap((s) => s.pages.map((i) => ({ ...i, domain: s.domain })));
-  box.innerHTML = `<div class="sr-layout"><div class="card sr-paper"><details class="sr-toc" open><summary>Contents</summary><ol id="srToc"></ol></details><div class="filters sr-tools">
+  box.innerHTML = `<div class="sr-layout"><div class="card sr-paper"><details class="sr-toc" open><summary>Contents</summary><ul id="srToc"></ul></details><div class="filters sr-tools">
       <button type="button" class="btn secondary small" data-b="h2">Heading</button><button type="button" class="btn secondary small" data-b="h3">Small heading</button><button type="button" class="btn secondary small" data-b="p">Text</button>
       <button type="button" class="btn secondary small" data-c="bold"><b>B</b></button><button type="button" class="btn secondary small" data-c="insertUnorderedList">• List</button>
       <button type="button" class="btn secondary small" id="srTodo">☐ Checklist item</button><button type="button" class="btn secondary small" data-c="undo">Undo</button>
@@ -156,7 +156,7 @@ function srAsk(id, ed, changed) {
     if (busy) return;
     if (!open(li)) { btn.hidden = true; cur = null; return; }
     cur = li; const pr = paper.getBoundingClientRect(), r = li.getBoundingClientRect();
-    btn.hidden = false; btn.style.top = `${r.top - pr.top + paper.scrollTop}px`;
+    btn.hidden = false; btn.style.top = `${r.top - pr.top}px`;
   };
   ed.addEventListener("mouseover", (e) => { const li = e.target.closest("li"); if (li) place(li); });
   document.addEventListener("selectionchange", () => { const n = getSelection().anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement); const li = el && el.closest && el.closest("li"); if (li && ed.contains(li)) place(li); });
@@ -172,6 +172,7 @@ function srAsk(id, ed, changed) {
     busy = true; btn.disabled = true; btn.textContent = "Asking the AI\u2026";
     const item = li.textContent.trim();
     panel.hidden = false;
+    { const pr = paper.getBoundingClientRect(), r = li.getBoundingClientRect(); panel.style.top = `${r.bottom - pr.top + 6}px`; }
     panel.innerHTML = `<div class="sr-ai-head"><b>\u2728 AI: ${esc(item.replace(/^[\u2610\u2611\s]+/, "").slice(0, 120))}</b><button type="button" class="link-btn" data-x>Close</button></div>${loading("The AI is working on this item\u2026 (up to a minute)")}`;
     panel.querySelector("[data-x]").onclick = () => { panel.hidden = true; };
     panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
