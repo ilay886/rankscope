@@ -61,12 +61,14 @@ async function srOpen(id) {
   let d;
   try { d = await api(`/api/site-reports/${id}`); } catch (e) { if (seq === navSeq) box.innerHTML = errorBox(e); return; }
   const ideas = d.data.sites.flatMap((s) => s.pages.map((i) => ({ ...i, domain: s.domain })));
-  box.innerHTML = `<div class="sr-layout"><div class="card sr-paper"><div class="filters sr-tools">
+  box.innerHTML = `<div class="sr-layout"><div class="card sr-paper"><details class="sr-toc" open><summary>Contents</summary><ol id="srToc"></ol></details><div class="filters sr-tools">
       <button type="button" class="btn secondary small" data-b="h2">Heading</button><button type="button" class="btn secondary small" data-b="h3">Small heading</button><button type="button" class="btn secondary small" data-b="p">Text</button>
       <button type="button" class="btn secondary small" data-c="bold"><b>B</b></button><button type="button" class="btn secondary small" data-c="insertUnorderedList">• List</button>
       <button type="button" class="btn secondary small" id="srTodo">☐ Checklist item</button><button type="button" class="btn secondary small" data-c="undo">Undo</button>
       <span style="flex:1"></span><span class="muted" id="srSaved" style="font-size:12px" aria-live="polite">Saves by itself</span></div>
-      <div id="srEd" class="editor sr-doc" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Website report">${sanitizeHtml(d.html)}</div></div>
+      <div id="srEd" class="editor sr-doc" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Website report">${sanitizeHtml(d.html)}</div>
+      <button type="button" class="btn small sr-askbtn" id="srAsk" hidden title="Ask the AI to do this item">\u2728 Ask AI</button>
+      <div class="sr-ai card" id="srAi" hidden role="region" aria-live="polite" aria-label="AI answer"></div></div>
     <aside class="card sr-side"><h2>Pages to add</h2>${ideas.length ? `<p class="muted" style="font-size:13px;margin-top:0">Opens a draft in the Content Editor with spots for your own jobs and reviews.</p>${ideas.map((i, n) => `<div class="sr-idea"><b>${esc(srTitle(i))}</b>
         <div class="muted" style="font-size:12px">${esc(i.domain)} · ${i.why === "office" ? "you have an office there" : `${num(i.impressions)} Google views`}</div><button class="btn secondary small" data-draft="${n}">Start draft</button></div>`).join("")}`
       : `<p class="muted" style="font-size:13px;margin:0">${d.data.sites.some((x) => x.google === "ok") ? "No missing town pages found this time." : "Page ideas come from your Google searches. Connect Search Console to get them."}</p>`}</aside></div>`;
@@ -107,6 +109,10 @@ function srEditor(id, title) {
   tools.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { ed.focus(); document.execCommand(b.dataset.c); changed(); }));
   $("#srTodo").onclick = () => { ed.focus(); if (!here()) document.execCommand("insertUnorderedList"); const li = here(); if (li) { boxIn(li); changed(); } };
   paint();
+  srToc(ed);
+  srAsk(id, ed, changed);
+  let tocT;
+  ed.addEventListener("input", () => { clearTimeout(tocT); tocT = setTimeout(() => srToc(ed), 600); });
 
   const body = () => JSON.stringify({ title, html: ed.innerHTML });
   clearInterval(pollTimer);
@@ -125,6 +131,69 @@ function srEditor(id, title) {
     fetch(`/api/site-reports/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: b, keepalive: !big })
       .then((r) => { if (!r.ok) throw 0; }).catch(() => toast("Your last edits couldn't be saved. Open the report again to check it.", true));
     return true;
+  };
+}
+
+// Contents: every heading in the report, click to jump to it. Rebuilt as you edit; never saved into the report.
+function srToc(ed) {
+  const list = $("#srToc"); if (!list) return;
+  const hs = [...ed.querySelectorAll("h1,h2,h3")].filter((h) => h.textContent.trim());
+  list.innerHTML = hs.length ? hs.map((h, n) => `<li class="${h.tagName === "H3" ? "sub" : ""}"><a href="#" data-h="${n}">${esc(h.textContent.trim().slice(0, 90))}</a></li>`).join("")
+    : '<li class="muted">Add headings to the report and they show up here.</li>';
+  list.querySelectorAll("[data-h]").forEach((a) => (a.onclick = (e) => {
+    e.preventDefault(); const h = hs[Number(a.dataset.h)];
+    if (h && h.isConnected) { h.scrollIntoView({ behavior: "smooth", block: "start" }); h.classList.add("sr-flash"); setTimeout(() => h.classList.remove("sr-flash"), 1200); }
+  }));
+}
+
+// "Ask AI" on an open checklist item: the AI does the task in writing (steps + ready-to-paste text);
+// you read it and choose whether to put it into the report under that item.
+function srAsk(id, ed, changed) {
+  const btn = $("#srAsk"), panel = $("#srAi"), paper = ed.closest(".sr-paper");
+  let cur = null, busy = false;
+  const open = (li) => li && li.classList.contains("todo") && !li.classList.contains("done") && ed.contains(li);
+  const place = (li) => {
+    if (busy) return;
+    if (!open(li)) { btn.hidden = true; cur = null; return; }
+    cur = li; const pr = paper.getBoundingClientRect(), r = li.getBoundingClientRect();
+    btn.hidden = false; btn.style.top = `${r.top - pr.top + paper.scrollTop}px`;
+  };
+  ed.addEventListener("mouseover", (e) => { const li = e.target.closest("li"); if (li) place(li); });
+  document.addEventListener("selectionchange", () => { const n = getSelection().anchorNode; const el = n && (n.nodeType === 1 ? n : n.parentElement); const li = el && el.closest && el.closest("li"); if (li && ed.contains(li)) place(li); });
+  btn.onmousedown = (e) => e.preventDefault();
+  const section = (li) => {  // the heading above the item plus the item's own list, so the AI knows which site it is about
+    let h = null, n = li;
+    while (n && n !== ed) { let s = n.previousElementSibling; while (s && !/^H[1-3]$/.test(s.tagName)) s = s.previousElementSibling; if (s) { h = s; break; } n = n.parentElement; }
+    return `${h ? h.textContent.trim() : ""}\n${(li.closest("ul,ol") || li).textContent.trim()}`.slice(0, 5000);
+  };
+  btn.onclick = async () => {
+    const li = cur; if (!li || busy) return;
+    if (typeof aiGuard === "function" && !aiGuard()) return;
+    busy = true; btn.disabled = true; btn.textContent = "Asking the AI\u2026";
+    const item = li.textContent.trim();
+    panel.hidden = false;
+    panel.innerHTML = `<div class="sr-ai-head"><b>\u2728 AI: ${esc(item.replace(/^[\u2610\u2611\s]+/, "").slice(0, 120))}</b><button type="button" class="link-btn" data-x>Close</button></div>${loading("The AI is working on this item\u2026 (up to a minute)")}`;
+    panel.querySelector("[data-x]").onclick = () => { panel.hidden = true; };
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    try {
+      const r = await api(`/api/site-reports/${id}/ask`, { method: "POST", body: { item, section: section(li) } });
+      panel.innerHTML = `<div class="sr-ai-head"><b>\u2728 AI: ${esc(item.replace(/^[\u2610\u2611\s]+/, "").slice(0, 120))}</b><button type="button" class="link-btn" data-x>Close</button></div>
+        <div class="sr-ai-body">${sanitizeHtml(r.html)}</div>
+        <p class="muted" style="font-size:12px;margin:8px 0">Check it before you use it. Fill in every [ADD: ...] with your own real details.</p>
+        <div class="filters"><button type="button" class="btn small" data-put>Put it in the report under this item</button><button type="button" class="btn secondary small" data-copy>Copy</button><button type="button" class="btn secondary small" data-again>Ask again</button></div>`;
+      panel.querySelector("[data-x]").onclick = () => { panel.hidden = true; };
+      panel.querySelector("[data-copy]").onclick = () => copyText(panel.querySelector(".sr-ai-body").innerText);
+      panel.querySelector("[data-again]").onclick = () => { cur = li; btn.onclick(); };
+      panel.querySelector("[data-put]").onclick = () => {
+        if (!li.isConnected) { toast("That item is no longer in the report.", true); return; }
+        const box = document.createElement("div"); box.className = "sr-ans";
+        box.innerHTML = `<p><b>AI notes:</b></p>${sanitizeHtml(r.html)}`;
+        li.appendChild(box); changed(); srToc(ed); panel.hidden = true; toast("Added under the item. Edit it like any other text.");
+      };
+    } catch (e) {
+      if (e.message !== "__stale__") panel.innerHTML = `<div class="sr-ai-head"><b>\u2728 AI</b><button type="button" class="link-btn" data-x>Close</button></div>${errorBox(e)}`;
+      const x = panel.querySelector("[data-x]"); if (x) x.onclick = () => { panel.hidden = true; };
+    } finally { busy = false; btn.disabled = false; btn.textContent = "\u2728 Ask AI"; place(li); }
   };
 }
 

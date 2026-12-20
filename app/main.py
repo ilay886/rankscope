@@ -1055,6 +1055,11 @@ async def mysites_board(user=User):
 
 # ---- website report: every 2 weeks, one editable document for all your sites ----------------
 
+class SiteReportAskIn(BaseModel):
+    item: str = Field(..., min_length=1, max_length=2000)
+    section: str = Field("", max_length=6000)
+
+
 class SiteReportIn(BaseModel):
     title: str | None = Field(None, max_length=200)
     html: str | None = Field(None, max_length=2_000_000)
@@ -1096,6 +1101,17 @@ def site_report_save(rid: int, body: SiteReportIn, user=User):
     db.execute("UPDATE site_reports SET title=?, html=?, updated=? WHERE id=?",
                ((body.title or "").strip() or r["title"], htmlclean.clean(body.html) if body.html is not None else r["html"], time.time(), rid))
     return {"ok": True}
+
+
+@app.post("/api/site-reports/{rid}/ask")
+async def site_report_ask(rid: int, body: SiteReportAskIn, user=User):
+    """Ask the AI to do one checklist item from the report. Nothing is saved: the owner decides whether to keep the answer."""
+    sitereport.ensure()
+    _own("site_reports", rid, user)
+    try:
+        return await _run(sitereport.ask, user["id"], rid, body.item, body.section)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @app.delete("/api/site-reports/{rid}")

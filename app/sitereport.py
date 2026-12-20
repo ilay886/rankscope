@@ -418,6 +418,71 @@ def _own_sections(html: str) -> str:
 
 # ---- schedule -----------------------------------------------------------------------------
 
+ASK_RULES = """You help the owner of local service businesses (garage doors, roofing and exteriors) do one task from their
+website report. Do the task as far as it can be done in writing:
+- Give short, numbered steps they can follow today, in plain simple English.
+- If the task needs text (a page section, title, meta description, email, review reply, Google Business post), write
+  that text ready to paste.
+- Never invent facts: no made-up jobs, reviews, prices, years, licenses, response times or numbers. Where only the
+  owner knows something, write [ADD: what to put here].
+- If the task needs access you do not have (their website files, Google account, Cloudflare), say exactly where to click.
+- Under 300 words. No greeting, no closing line."""
+
+
+def _inline(s: str) -> str:
+    s = escape(s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+
+
+def answer_html(text: str) -> str:
+    """The AI's plain text or light markdown as safe simple HTML: headings, lists, paragraphs, bold."""
+    out, items, kind = [], [], ""
+    def flush():
+        nonlocal items, kind
+        if items:
+            out.append(f"<{kind}>" + "".join(f"<li>{x}</li>" for x in items) + f"</{kind}>")
+        items, kind = [], ""
+    for raw in (text or "").replace("\r", "").split("\n"):
+        line = raw.strip()
+        if not line:
+            flush(); continue
+        m = re.match(r"^(?:[-*\u2022]|(\d+)[.)])\s+(.*)$", line)
+        if m:
+            k = "ol" if m.group(1) else "ul"
+            if kind and kind != k:
+                flush()
+            kind = k; items.append(_inline(m.group(2))); continue
+        flush()
+        h = re.match(r"^#{1,6}\s+(.*)$", line)
+        out.append(f"<p><b>{_inline(h.group(1))}</b></p>" if h else f"<p>{_inline(line)}</p>")
+    flush()
+    return htmlclean.clean("".join(out))
+
+
+def ask(uid: int, rid: int, item: str, section: str) -> dict:
+    """Send one task from the report to the AI. The answer is shown to the owner, who decides whether to keep it."""
+    from . import ai
+    if not ai.ready():
+        raise ai.AIError("Turn on the AI first (Settings \u2192 AI assistant).")
+    r = db.query_one("SELECT data FROM site_reports WHERE id=? AND user_id=?", (rid, uid))
+    if not r:
+        raise ValueError("Report not found")
+    item = re.sub(r"^[\s\u2610\u2611]+", "", item or "").strip()[:1500]
+    if not item:
+        raise ValueError("That item is empty.")
+    sites = json.loads(r["data"]).get("sites", [])
+    site = next((s for s in sites if s.get("domain") and s["domain"] in f"{section} {item}"), None)
+    facts = ""
+    if site:
+        facts = json.dumps({k: site.get(k) for k in ("domain", "name", "verdict", "health", "clicks", "fixes", "offices") if site.get(k) is not None},
+                           ensure_ascii=False, default=str)[:3000]
+    prompt = (f"{ASK_RULES}\n\nThe task from the report:\n{item}\n\nThe part of the report it is in:\n{(section or '')[:3000]}"
+              + (f"\n\nWhat the report knows about this site (JSON):\n{facts}" if facts else ""))
+    text = ai.ask(prompt, temperature=0.4)
+    return {"html": answer_html(text), "site": site.get("domain") if site else None}
+
+
 def is_on(uid: int) -> bool:
     return notify._setting(f"site_report_on_{uid}", "1") == "1"
 
