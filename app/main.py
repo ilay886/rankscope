@@ -16,7 +16,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
+from . import ai, aibooster, gscweekly, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -1119,6 +1119,40 @@ def site_report_delete(rid: int, user=User):
     sitereport.ensure()
     _own("site_reports", rid, user)
     db.execute("DELETE FROM site_reports WHERE id=?", (rid,))
+    return {"ok": True}
+
+
+@app.get("/api/gsc-weekly")
+def gsc_weekly_list(user=User):
+    return gscweekly.listing(user["id"])
+
+
+@app.post("/api/gsc-weekly/run")
+def gsc_weekly_run(user=User):
+    if not gscweekly.start(user["id"]):
+        raise HTTPException(409, "A report is already being made.")
+    return {"ok": True}
+
+
+@app.post("/api/gsc-weekly/auto")
+def gsc_weekly_auto(body: OnIn, user=User):
+    gscweekly.set_on(user["id"], body.on)
+    return gscweekly.listing(user["id"])
+
+
+@app.get("/api/gsc-weekly/{rid}")
+def gsc_weekly_get(rid: int, user=User):
+    gscweekly.ensure()
+    r = _own("gsc_weekly_reports", rid, user)
+    # written by RankScope with every value escaped; the page shows it in a sandboxed frame (no scripts)
+    return {**r, "data": json.loads(r["data"])}
+
+
+@app.delete("/api/gsc-weekly/{rid}")
+def gsc_weekly_delete(rid: int, user=User):
+    gscweekly.ensure()
+    _own("gsc_weekly_reports", rid, user)
+    db.execute("DELETE FROM gsc_weekly_reports WHERE id=?", (rid,))
     return {"ok": True}
 
 

@@ -93,6 +93,9 @@ def run_due() -> None:
     from . import sitereport
     for uid in sitereport.due(now)[:1]:  # every 2 weeks: one editable report with the fixes and new pages for all your sites
         sitereport.start(uid)
+    from . import gscweekly
+    for uid in gscweekly.due(now)[:1]:  # every Monday: Search Console week-over-week for all your sites
+        gscweekly.start(uid)
     for p in health.due(now)[:4]:  # each runs in the background (audit + indexing take a while); two at a time
         health.mark_started(p)
         threading.Thread(target=_health, args=(p,), daemon=True).start()
