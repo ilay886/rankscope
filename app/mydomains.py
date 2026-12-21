@@ -62,7 +62,12 @@ def _sources(uid: int) -> dict[str, set[str]]:
     return src
 
 
-def listing(uid: int) -> dict:
+CARD_KEYS = ("dr", "backlinks", "referring_domains", "traffic", "keywords", "health", "speed")
+
+
+def listing(uid: int, cards: dict | None = None) -> dict:
+    """Each domain with the newest numbers known for it from any screen (the domain card). Pass `cards` to also get each card."""
+    from . import domaincard  # domaincard reads my_domains too
     _ensure()
     src = _sources(uid)
     rows = {r["domain"]: r for r in db.query("SELECT * FROM my_domains WHERE user_id=?", (uid,))}
@@ -76,8 +81,15 @@ def listing(uid: int) -> dict:
         if r and r["hidden"]:
             continue
         data = json.loads(r["data"]) if r else {}
-        items.append({"domain": d, "sources": sorted(src[d]), "added": bool(r and r["added"]), "updated": r["updated"] if r else None,
-                      **{k: data.get(k) for k in ("backlinks", "referring_domains", "dr", "own_links", "own_sites", "outside_domains", "top")}})
+        c = domaincard.card(uid, d)  # includes this row's dr/backlinks/referring_domains; the newest of each wins
+        if cards is not None:
+            cards[d] = c
+        f = c["fields"]
+        times = [t for t in (r["updated"] if r else None, c["updated"]) if t]
+        items.append({"domain": d, "sources": sorted(src[d]), "added": bool(r and r["added"]), "updated": max(times) if times else None,
+                      **{k: data.get(k) for k in ("own_links", "own_sites", "outside_domains", "top")},
+                      **{k: f[k]["value"] if k in f else data.get(k) for k in CARD_KEYS},
+                      "card_sources": {k: v["source"] for k, v in f.items()}})
     hidden = [d for d, r in rows.items() if r["hidden"]]
     return {"items": items, "hidden": hidden, "mine": sorted(mine)}
 

@@ -1010,11 +1010,17 @@ views.overview = async (p) => {
   let r;
   try { r = await api(`/api/domain/overview?${qs({ domain: p.d, ...loc() })}`); } catch (e) { out.innerHTML = errorBox(e); return; }
   const pr = r.profile, g = r.gsc && !r.gsc.error ? r.gsc : null;
+  const cf = (r.card && r.card.fields) || {};
+  const saved = (!r.market || r.market.error) ? [["traffic", "Est. organic traffic", (v) => fmt(v) + "/mo"], ["keywords", "Keywords", fmt], ["dr", "Domain Rating (DR)", (v) => v],
+    ["backlinks", "Backlinks", fmt], ["health", "Site health", (v) => v + "/100"], ["speed", "Phone speed", (v) => v + "/100"]]
+    .filter(([k]) => cf[k] && cf[k].value != null)
+    .map(([k, label, f]) => kpi(label, f(cf[k].value), `saved ${ago(cf[k].ts)} · ${cf[k].source}`)).join("") : "";
   out.innerHTML = `
     ${g ? `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>${GLOGO} Your Google search performance (last 28 days)</h2><a href="#/gsc?site=${encodeURIComponent(g.site)}">Open Search Console →</a></div>
       <div class="kpis">${kpi("Clicks", fmt(g.totals.clicks), "", true)}${kpi("Impressions", fmt(g.totals.impressions))}${kpi("Avg. position", g.totals.position)}${kpi("Keywords", num(g.queries.length) + (g.queries.length >= 50 ? "+" : ""), `${g.striking.length} almost on page 1`)}</div>
       <div class="chart-box" style="height:200px"><canvas id="oc"></canvas></div></div>`
       : r.gsc && r.gsc.error ? errorBox(r.gsc.error) : ""}
+    ${saved ? `<div class="card" style="margin-bottom:16px"><h2>Saved numbers</h2><div class="kpis">${saved}</div></div>` : ""}
     ${r.market && !r.market.error ? marketBlock(r) : r.market && r.market.error ? `<div class="card vol-note">${esc(r.market.error)}</div>` : ""}
     <div class="kpis">
       ${kpi("Authority score", r.authority ?? "—", `0–100 · ${r.authority_source}`, true)}
@@ -1306,26 +1312,39 @@ views.sitehealth = async () => {
   document.querySelectorAll("[data-now]").forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api(`/api/projects/${b.dataset.now}/health-now`, { method: "POST", body: {} }); b.textContent = "Running…"; toast("Check started. Results in 5–30 minutes."); } catch (e) { toast(e.message, true); b.disabled = false; } }));
 };
 
+const CARD_LABELS = { traffic: "traffic", keywords: "keywords", dr: "DR", backlinks: "backlinks", referring_domains: "linking websites", health: "site health", speed: "phone speed", authority: "authority" };
+const sourcesTip = (cs) => {  // {field: source} → "Backlinks: DR, backlinks · Site audit: site health"
+  const by = {};
+  for (const [k, v] of Object.entries(cs || {})) (by[v] = by[v] || []).push(CARD_LABELS[k] || k);
+  return Object.entries(by).map(([src, fs]) => `${src}: ${fs.join(", ")}`).join(" · ");
+};
+const dash = (v, f = num) => (v == null ? "—" : f(v));
 views.mydomains = async () => {
   view.innerHTML = `<h1>My domains</h1><p class="sub">Every site you own in one list, with how many backlinks and linking websites each has. Links between your own sites are counted apart, because Google doesn't treat them as votes.</p>
     <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <button class="btn" id="mdR">↻ Update backlink counts</button>
+      <button class="btn secondary" id="mdF">Fill missing data</button>
       <form id="mdA" style="display:flex;gap:6px"><input type="text" id="mdD" placeholder="Add a domain, e.g. mysite.com" style="width:240px"><button class="btn secondary small">Add</button></form>
       <span class="muted" style="font-size:12px">Domains come from Search Console, your projects and Local SEO automatically. Updating costs a few cents in DataForSEO.</span></div>
       <div id="mdT">${loading("Loading your domains…")}</div><div id="mdH"></div></div>`;
   const draw = (r) => {
-    const anyData = r.items.some((x) => x.updated);
+    const anyData = r.items.some((x) => ["traffic", "keywords", "health", "speed", "dr", "backlinks", "referring_domains"].some((k) => x[k] != null));
     makeTable($("#mdT"), { csv: "my-domains", rows: r.items, pageSize: 100, empty: "No domains yet. Connect Search Console or add one above.", columns: [
       { key: "domain", label: "Domain", render: (x) => `<b>${esc(x.domain)}</b><div class="muted" style="font-size:11px">${x.sources.map(esc).join(" · ")}</div>`, nofilter: true },
+      { key: "traffic", label: "Traffic", num: true, render: (x) => dash(x.traffic, fmt) },
+      { key: "keywords", label: "Keywords", num: true, render: (x) => dash(x.keywords, fmt) },
+      { key: "health", label: "Health", num: true, render: (x) => (x.health == null ? "—" : `<span style="color:${scoreColor(x.health)};font-weight:600">${x.health}</span>`) },
+      { key: "speed", label: "Phone speed", num: true, render: (x) => (x.speed == null ? "—" : `<span style="color:${scoreColor(x.speed)};font-weight:600">${x.speed}</span>`) },
+      { key: "dr", label: "DR", num: true, render: (x) => (x.dr ?? "—") },
       { key: "referring_domains", label: "Linking websites", num: true, render: (x) => (x.referring_domains == null ? "—" : num(x.referring_domains)) },
       { key: "backlinks", label: "Backlinks", num: true, render: (x) => (x.backlinks == null ? "—" : num(x.backlinks)) },
       { key: "outside_domains", label: "Outside sites", num: true, render: (x) => (x.outside_domains == null ? "—" : `<b>${num(x.outside_domains)}</b>`) },
-      { key: "own_links", label: "From your own sites", num: true, render: (x) => (x.own_sites && x.own_sites.length ? `<span style="color:#b45309" title="${esc(x.own_sites.join(", "))}">${num(x.own_links)} links from ${x.own_sites.length} of your sites</span>` : x.updated ? "0" : "—") },
-      { key: "dr", label: "DR", num: true, render: (x) => (x.dr ?? "—") },
+      { key: "own_links", label: "From your own sites", num: true, render: (x) => (x.own_sites && x.own_sites.length ? `<span style="color:#b45309" title="${esc(x.own_sites.join(", "))}">${num(x.own_links)} links from ${x.own_sites.length} of your sites</span>` : x.outside_domains != null ? "0" : "—") },
       { key: "top", label: "Top linking sites", nofilter: true, value: (x) => (x.top || []).length, render: (x) => (x.top || []).slice(0, 4).map((t) => `<span class="chip" style="${t.own ? "opacity:.6" : ""}">${esc(t.domain)}</span>`).join(" ") || '<span class="muted">—</span>' },
+      { key: "updated", label: "Updated", num: true, render: (x) => (x.updated ? `<span class="muted" style="white-space:nowrap" title="${esc(sourcesTip(x.card_sources))}">${ago(x.updated)}</span>` : "—") },
       { key: "act", label: "", nofilter: true, render: (x) => `<a class="btn secondary small" href="#/backlinks?d=${encodeURIComponent(x.domain)}">Details</a> <button class="link-btn" data-hide="${esc(x.domain)}">Hide</button>` },
     ] });
-    if (!anyData && r.items.length) $("#mdT").insertAdjacentHTML("afterbegin", '<p class="muted" style="font-size:13px">Click <b>Update backlink counts</b> to fill in the numbers.</p>');
+    if (!anyData && r.items.length) $("#mdT").insertAdjacentHTML("afterbegin", '<p class="muted" style="font-size:13px">Click <b>Fill missing data</b> to fill in the numbers.</p>');
     $("#mdH").innerHTML = r.hidden.length ? `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:13px">${r.hidden.length} hidden</summary>${r.hidden.map((d) => `<div class="place-row"><div class="grow muted">${esc(d)}</div><button class="link-btn" data-unhide="${esc(d)}">Show</button></div>`).join("")}</details>` : "";
     document.querySelectorAll("[data-hide]").forEach((b) => (b.onclick = () => setH(b.dataset.hide, true)));
     document.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => setH(b.dataset.unhide, false)));
@@ -1336,6 +1355,23 @@ views.mydomains = async () => {
     const b = $("#mdR"); b.disabled = true; b.textContent = "Counting backlinks…";
     try { draw(await api("/api/mydomains/refresh", { method: "POST", body: {} })); toast("Backlink counts updated."); } catch (e) { toast(e.message, true); }
     b.disabled = false; b.textContent = "↻ Update backlink counts";
+  };
+  $("#mdF").onclick = async () => {
+    const b = $("#mdF");
+    let plan;
+    try { plan = await api("/api/domain-cards/fill-plan"); } catch (e) { toast(e.message, true); return; }
+    if (!plan.dfs) return toast("Filling data needs DataForSEO. Connect it in Settings.", true);
+    if (!plan.domains) return toast("Everything is up to date.");
+    const usd = (n) => "$" + Number(n || 0).toFixed(2);
+    if (!confirm(`Fill ${plan.domains} domain${plan.domains === 1 ? "" : "s"}: ${plan.calls} report${plan.calls === 1 ? "" : "s"}, about ${usd(plan.cost)} (this month ${usd(plan.month)}${plan.limit ? " of " + usd(plan.limit) : ""}). Continue?`)) return;
+    b.disabled = true; b.textContent = "Filling…";
+    try {
+      const r = await api("/api/domain-cards/fill", { method: "POST", body: { location: null } });
+      const n = (r.filled || []).length, errs = r.errors || [];
+      toast(`Filled ${n} domain${n === 1 ? "" : "s"}.${r.stopped ? " Stopped at the monthly limit." : ""}${errs.length ? " " + errs[0] : ""}`, !!(r.stopped || errs.length));
+    } catch (e) { toast(e.message, true); }
+    b.disabled = false; b.textContent = "Fill missing data";
+    load();
   };
   $("#mdA").onsubmit = async (e) => { e.preventDefault(); try { await api("/api/mydomains/add", { method: "POST", body: { domain: $("#mdD").value } }); $("#mdD").value = ""; load(); } catch (er) { toast(er.message, true); } };
   load();

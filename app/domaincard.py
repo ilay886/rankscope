@@ -175,7 +175,7 @@ def fill(uid: int, domains: list[str], location: int | None = None) -> dict:
                 if kind == "overview":
                     save(uid, d, dfs.domain_overview(d, loc), "Domain overview", loc)
                 else:
-                    save(uid, d, dfs.backlinks_summary(d), "Backlink totals")
+                    save(uid, d, dfs.backlinks_summary(d), "Backlinks")
                 ok = True
             except dfs.DFSError as e:
                 errors.append(f"{d}: {e}")

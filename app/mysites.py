@@ -65,7 +65,8 @@ def board(uid: int) -> list[dict]:
     for p in health.overview(uid):
         projects.setdefault(mydomains._clean(p["domain"]), p)
     items = []
-    for site in mydomains.listing(uid)["items"]:
+    cards: dict[str, dict] = {}
+    for site in mydomains.listing(uid, cards)["items"]:
         d = site["domain"]
         p, a, sp = projects.get(d), audits.get(d), speeds.get(d)
         last = (p or {}).get("last") or {}
@@ -93,6 +94,13 @@ def board(uid: int) -> list[dict]:
             if new:
                 m["visits"], m["keywords"] = new["data"].get("traffic"), new["data"].get("keywords")
                 m["visits_prev"] = old["data"].get("traffic") if old else None
+        card = (cards.get(d) or {}).get("fields") or {}  # numbers a report found on another screen, when this page's own lookups found none
+        for k, f in (("health", "health"), ("errors", "audit_errors"), ("speed", "speed"), ("indexed", "indexed"), ("checked", "checked"),
+                     ("dr", "dr"), ("visits", "traffic"), ("keywords", "keywords")):
+            if m.get(k) is None and f in card:
+                m[k] = card[f]["value"]
+                if k not in ("dr", "visits", "keywords"):
+                    seen.append(card[f]["ts"])
         status, reasons = verdict(m)
         comps = []
         if p:

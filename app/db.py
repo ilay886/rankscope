@@ -434,9 +434,10 @@ def compact() -> None:
 
 
 def maintenance() -> None:
-    """Keep the database small: drop cache entries too old to be used (cache_get ignores them
-    anyway) and fold the write-ahead log back into the main file, shrinking rankscope.db-wal."""
-    execute("DELETE FROM api_cache WHERE created < ?", (time.time() - config.CACHE_TTL_HOURS * 3600,))
+    """Keep the database small: drop cache entries no reader uses any more and fold the write-ahead log back into
+    the main file, shrinking rankscope.db-wal. Some entries (DataForSEO results, authority, keyword difficulty, the
+    saved GEO report) are meant to live 3-30 days; each reader checks its own age, so only rows past 31 days go."""
+    execute("DELETE FROM api_cache WHERE created < ?", (time.time() - 31 * 86400,))
     with _lock:
         conn().execute("PRAGMA wal_checkpoint(TRUNCATE)")
 

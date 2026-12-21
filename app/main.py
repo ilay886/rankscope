@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 import re
 from collections import Counter
 
-from . import htmlclean, netsafe
+from . import domaincard, htmlclean, netsafe
 from . import ai, aibooster, gscweekly, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
 from .auth import current_user
 
@@ -685,6 +685,17 @@ def domain_overview(domain: str, location: int = DEF_LOC, user=User):
     auth = market.authority([d] + [c["domain"] for c in comps])
     for c in comps:
         c["authority"] = auth.get(c["domain"])
+    try:  # remember what was found so every screen shows it; never breaks the page
+        if market_data and "overview" in market_data:
+            domaincard.save(user["id"], d, market_data["overview"], "Domain overview", location)
+        domaincard.save(user["id"], d, {"authority": auth.get(d)}, "Authority")
+    except Exception as e:  # noqa: BLE001
+        print(f"[domaincard] {d}: {e}")
+    try:
+        card = domaincard.card(user["id"], d, location)
+    except Exception as e:  # noqa: BLE001
+        print(f"[domaincard] {d}: {e}")
+        card = None
     est = db.query_one("SELECT id, status, created, data FROM domain_estimates WHERE user_id=? AND domain=? ORDER BY id DESC LIMIT 1", (user["id"], d))
     estimate = None
     if est:
@@ -693,7 +704,7 @@ def domain_overview(domain: str, location: int = DEF_LOC, user=User):
                     "keywords": len(ed.get("keywords") or []), "traffic_value": ed.get("traffic_value"), "progress": ed.get("progress")}
     return {"domain": d, **sig, "gsc": gsc, "own": bool(site), "competitor_queries": seeds[:4], "authority": auth.get(d),
             "authority_source": "Open PageRank" if google.setting("opr_api_key") else "Tranco popularity", "estimate": estimate, "competitors": comps,
-            "market": market_data}
+            "market": market_data, "card": card}
 
 
 @app.get("/api/domain/pages")
@@ -811,6 +822,12 @@ def backlinks(domain: str, location: int = DEF_LOC, user=User):
             out["dfs"] = {"summary": dfs.backlinks_summary(d), "referring_domains": dfs.referring_domains(d, 200), "links": dfs.backlinks(d, 200)}
         except dfs.DFSError as e:
             out["dfs"] = {"error": str(e)}
+        else:
+            try:
+                s = out["dfs"]["summary"] or {}
+                domaincard.save(user["id"], d, {k: s.get(k) for k in ("dr", "backlinks", "referring_domains")}, "Backlinks")
+            except Exception as e:  # noqa: BLE001
+                print(f"[domaincard] {d}: {e}")
     if own and "links" in own:
         doms = Counter(l["domain_from"] for l in own["links"])
         drs = {}
@@ -1227,6 +1244,44 @@ async def mydomains_refresh(user=User):
         return await _run(lambda: mydomains.refresh(user["id"]))
     except dfs.DFSError as e:
         raise HTTPException(400, str(e))
+
+
+# ---- domain cards: the newest number RankScope knows about each domain, from any report ----
+
+def _card_domain(value: str) -> str | None:
+    try:
+        return freeweb.clean_domain(value)
+    except freeweb.FreeError:
+        return None
+
+
+@app.get("/api/domain-cards")
+async def domain_cards(domains: str = "", location: int | None = None, user=User):
+    doms = list(dict.fromkeys(d for d in (_card_domain(x) for x in domains.split(",") if x.strip()) if d))[:100]
+    return {"items": await _run(lambda: [domaincard.card(user["id"], d, location) for d in doms])}
+
+
+def _my_domain_names(uid: int) -> list[str]:
+    return [x["domain"] for x in mydomains.listing(uid)["items"]]
+
+
+@app.get("/api/domain-cards/fill-plan")
+async def domain_cards_plan(location: int | None = None, user=User):
+    def go():
+        plan = domaincard.missing(user["id"], _my_domain_names(user["id"]), location)
+        return {"items": plan, **domaincard.estimate(plan), "dfs": dfs.ready(), "month": dfs.month_spend(), "limit": dfs.limit()}
+    return await _run(go)
+
+
+class FillIn(BaseModel):
+    location: int | None = None
+
+
+@app.post("/api/domain-cards/fill")
+async def domain_cards_fill(body: FillIn, user=User):
+    if not dfs.ready():
+        raise HTTPException(400, "Filling data needs DataForSEO. Add it in Settings.")
+    return await _run(lambda: domaincard.fill(user["id"], _my_domain_names(user["id"]), body.location))
 
 
 class MyDomainIn(BaseModel):

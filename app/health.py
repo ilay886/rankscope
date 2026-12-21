@@ -7,7 +7,7 @@ import json
 import threading
 import time
 
-from . import audit, config, db, google, notify, tech
+from . import audit, config, db, domaincard, google, notify, tech
 
 DAY = 86400
 _slots = threading.Semaphore(2)  # audits and index checks are heavy: two sites at a time
@@ -63,6 +63,13 @@ def run(p: dict) -> dict:
     return out
 
 
+def _prev_speed(uid: int, dom: str) -> dict | None:
+    """Newest phone speed test of this exact domain's home page (roof.com is not myroof.com, /blog is not the site)."""
+    d = domaincard.clean(dom)
+    return next((r for r in db.query("SELECT url, data FROM speed_tests WHERE user_id=? AND url LIKE ? AND strategy='mobile' ORDER BY id DESC", (uid, f"%{d}%"))
+                 if domaincard.clean(r["url"]) == d and domaincard._root(r["url"])), None)
+
+
 def _run(p: dict) -> dict:
     uid, dom = p["user_id"], p["domain"]
     url = p.get("site_url") or f"https://{dom}/"
@@ -70,7 +77,7 @@ def _run(p: dict) -> dict:
     prev_audit = db.query_one("SELECT health_score FROM audits WHERE user_id=? AND start_url=? AND status='done' ORDER BY id DESC LIMIT 1", (uid, url))
     site = _gsc_site(uid, dom)
     prev_ix = db.query_one("SELECT results FROM index_checks WHERE user_id=? AND site=? AND status='done' ORDER BY id DESC LIMIT 1", (uid, site)) if site else None
-    prev_sp = db.query_one("SELECT data FROM speed_tests WHERE user_id=? AND url LIKE ? AND strategy='mobile' ORDER BY id DESC LIMIT 1", (uid, f"%{dom}%"))
+    prev_sp = _prev_speed(uid, dom)
     # start the slow ones together
     aid = _start_audit(url, uid)
     cid = None
@@ -161,8 +168,9 @@ def _from_alert(uid: int, pid: int) -> dict:
     def g(rx, cast=int):
         m = re.search(rx, b)
         return cast(m.group(1).replace(",", "")) if m else None
-    au = db.query_one("SELECT id FROM audits WHERE user_id=? AND status='done' AND created<=? AND start_url LIKE "
-                      "(SELECT '%' || domain || '%' FROM projects WHERE id=?) ORDER BY id DESC LIMIT 1", (uid, a["ts"], pid))
+    dom = domaincard.clean((db.query_one("SELECT domain FROM projects WHERE id=?", (pid,)) or {}).get("domain") or "")
+    au = next((r for r in db.query("SELECT id, start_url FROM audits WHERE user_id=? AND status='done' AND created<=? AND start_url LIKE ? ORDER BY id DESC",
+                                   (uid, a["ts"], f"%{dom}%")) if dom and domaincard.clean(r["start_url"]) == dom), None)
     snap = {"ts": a["ts"], "health": g(r"Site health: (\d+)"), "audit_errors": g(r"· (\d+) errors"), "indexed": g(r"Indexed in Google: (\d+) of"),
             "checked": g(r"Indexed in Google: \d+ of (\d+)"), "speed": g(r"Mobile speed: (\d+)"), "clicks": g(r"clicks \(28 days\): ([\d,]+)"),
             "impressions": g(r"· ([\d,]+) impressions"), "audit_id": au["id"] if au else None}
