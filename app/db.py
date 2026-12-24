@@ -354,6 +354,7 @@ MIGRATIONS = [
     ("link_prospects", "sender", "TEXT"),  # outreach Gmail account that emailed them
     ("link_prospects", "message_id", "TEXT"),  # first email's Message-ID, so the follow-up threads under it
     ("link_emails", "sender", "TEXT"),
+    ("api_cache", "expires", "REAL"),  # when no reader accepts the entry any more
 ]
 
 
@@ -435,9 +436,10 @@ def compact() -> None:
 
 def maintenance() -> None:
     """Keep the database small: drop cache entries no reader uses any more and fold the write-ahead log back into
-    the main file, shrinking rankscope.db-wal. Some entries (DataForSEO results, authority, keyword difficulty, the
-    saved GEO report) are meant to live 3-30 days; each reader checks its own age, so only rows past 31 days go."""
-    execute("DELETE FROM api_cache WHERE created < ?", (time.time() - 31 * 86400,))
+    the main file, shrinking rankscope.db-wal. Each entry says how long it is useful (a day for Search Console copies,
+    30 days for authority); entries without a date are from before that was stored and go after 31 days."""
+    now = time.time()
+    execute("DELETE FROM api_cache WHERE COALESCE(expires, created + ?) < ?", (31 * 86400, now))
     with _lock:
         conn().execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -453,10 +455,12 @@ def cache_get(key: str):
     return json.loads(row["payload"])
 
 
-def cache_set(key: str, payload) -> None:
+def cache_set(key: str, payload, ttl_h: float | None = None) -> None:
+    """Save an answer for ttl_h hours: the longest any reader of this key accepts (default: what cache_get accepts)."""
+    now = time.time()
     execute(
-        "INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?, ?, ?)",
-        (key, time.time(), json.dumps(payload)),
+        "INSERT OR REPLACE INTO api_cache(key, created, payload, expires) VALUES (?, ?, ?, ?)",
+        (key, now, json.dumps(payload), now + (ttl_h or config.CACHE_TTL_HOURS) * 3600),
     )
 
 

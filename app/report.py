@@ -127,24 +127,20 @@ def dashboard(pid: int, user: dict) -> dict:
         except google.GoogleError as e:
             out["ga"] = {"error": str(e)}
     dom = domaincard.clean(p["domain"])
-    like = (user["id"], f"%{dom}%")  # LIKE only narrows the rows; the domain must match exactly (roof.com is not myroof.com)
-    au = next((a for a in db.query("SELECT id, start_url, health_score, summary, finished FROM audits WHERE user_id=? AND status='done' "
-                                   "AND start_url LIKE ? ORDER BY id DESC", like) if domaincard.clean(a["start_url"]) == dom), None)
+    au = domaincard.newest(user["id"], "audits", "start_url", dom, "id, health_score, summary, finished", "AND status='done'")
     if au:
         s = json.loads(au["summary"] or "{}")
         out["audit"] = {"id": au["id"], "health": au["health_score"], "errors": s.get("errors"), "warnings": s.get("warnings"),
                         "pages": s.get("pages"), "finished": au["finished"]}
     else:
         out["audit"] = None
-    ix = next((x for x in db.query("SELECT id, site, results, created FROM index_checks WHERE user_id=? AND site LIKE ? AND status='done' ORDER BY id DESC",
-                                   like) if domaincard.clean(x["site"]) == dom), None)
+    ix = domaincard.newest(user["id"], "index_checks", "site", dom, "id, results, created", "AND status='done'")
     if ix:
         res = json.loads(ix["results"] or "[]")
         out["index"] = {"id": ix["id"], "checked": len(res), "indexed": sum(1 for x in res if x.get("verdict") == "PASS"), "created": ix["created"]}
     else:
         out["index"] = None
-    sp = next((x for x in db.query("SELECT url, data, created FROM speed_tests WHERE user_id=? AND url LIKE ? AND strategy='mobile' ORDER BY id DESC",
-                                   like) if domaincard.clean(x["url"]) == dom and domaincard._root(x["url"])), None)  # home page only
+    sp = domaincard.newest_speed(user["id"], dom)
     out["speed"] = {**json.loads(sp["data"]), "created": sp["created"]} if sp else None
     out["alerts"] = db.query("SELECT * FROM alerts WHERE user_id=? AND project_id=? ORDER BY ts DESC LIMIT 8", (user["id"], pid))
     out["monitors"] = db.query("SELECT id, url, label, last_check FROM monitors WHERE user_id=? AND project_id=?", (user["id"], pid))

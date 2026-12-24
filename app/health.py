@@ -64,10 +64,8 @@ def run(p: dict) -> dict:
 
 
 def _prev_speed(uid: int, dom: str) -> dict | None:
-    """Newest phone speed test of this exact domain's home page (roof.com is not myroof.com, /blog is not the site)."""
-    d = domaincard.clean(dom)
-    return next((r for r in db.query("SELECT url, data FROM speed_tests WHERE user_id=? AND url LIKE ? AND strategy='mobile' ORDER BY id DESC", (uid, f"%{d}%"))
-                 if domaincard.clean(r["url"]) == d and domaincard._root(r["url"])), None)
+    """The site's newest phone speed test (its home page or the address set in the project; roof.com is not myroof.com)."""
+    return domaincard.newest_speed(uid, dom)
 
 
 def _run(p: dict) -> dict:

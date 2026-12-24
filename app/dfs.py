@@ -92,14 +92,24 @@ ERRORS = {40100: "DataForSEO rejected the login. Use the API login and API passw
           40202: "DataForSEO's rate limit was reached. Try again in a minute."}
 
 
+_answer = threading.local()
+
+
+def fetched_at() -> float | None:
+    """When DataForSEO really gave this thread's last answer: earlier than now if it came from the cache."""
+    return getattr(_answer, "ts", None)
+
+
 def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float = 0) -> list:
     if not ready():
         raise DFSError("Add your DataForSEO login in Settings first.")
+    _answer.ts = time.time()
     key = "dfs|" + path + "|" + hashlib.sha1(json.dumps(tasks, sort_keys=True).encode()).hexdigest() if ttl_h else None
     if key:
         hit = db.query_one("SELECT created, payload FROM api_cache WHERE key=?", (key,))
         if hit and time.time() - hit["created"] < ttl_h * 3600:
             db.note_saved(hit["created"])
+            _answer.ts = hit["created"]
             return json.loads(hit["payload"])
     with _budget(method, f"Your DataForSEO monthly limit (${limit():.2f}) is reached — RankScope paused paid requests. "
                          "Raise it in Settings → DataForSEO, or wait for next month."):
@@ -132,14 +142,14 @@ def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float =
     if t.get("status_code") == 40102:  # "No Search Results": a real answer, nothing found
         res = [{"items": []}]
         if key:
-            db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
+            db.cache_set(key, res, ttl_h)
         return res
     if t.get("status_code") != 20000:
         sc = t.get("status_code")
         raise DFSError(ERRORS.get(sc, f"DataForSEO: {t.get('status_message')}"))
     res = t.get("result") or []
     if key:
-        db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
+        db.cache_set(key, res, ttl_h)
     return res
 
 
@@ -393,7 +403,7 @@ def domain_overview(target: str, location: int, language: str | None = None) -> 
             "top3": (o.get("pos_1") or 0) + (o.get("pos_2_3") or 0), "top10": sum(o.get(k) or 0 for k in ("pos_1", "pos_2_3", "pos_4_10")),
             "positions": {k: o.get(k) or 0 for k in ("pos_1", "pos_2_3", "pos_4_10", "pos_11_20", "pos_21_30", "pos_31_40", "pos_41_50",
                                                     "pos_51_60", "pos_61_70", "pos_71_80", "pos_81_90", "pos_91_100")},
-            "paid_keywords": p.get("count") or 0, "paid_traffic": round(p.get("etv") or 0)}
+            "paid_keywords": p.get("count") or 0, "paid_traffic": round(p.get("etv") or 0), "fetched_at": fetched_at()}
 
 
 def history(target: str, location: int, language: str | None = None) -> list[dict]:
@@ -471,7 +481,7 @@ def backlinks_summary(target: str) -> dict:
     s = res[0] if res else {}
     return {"rank": s.get("rank"), "dr": _dr(s.get("rank")), "backlinks": s.get("backlinks") or 0, "referring_domains": s.get("referring_domains") or 0,
             "referring_ips": s.get("referring_ips") or 0, "nofollow_domains": s.get("referring_domains_nofollow") or 0,
-            "broken": s.get("broken_backlinks") or 0, "spam_score": s.get("backlinks_spam_score")}
+            "broken": s.get("broken_backlinks") or 0, "spam_score": s.get("backlinks_spam_score"), "fetched_at": fetched_at()}
 
 
 def referring_domains(target: str, limit_: int = 200) -> list[dict]:
@@ -658,7 +668,7 @@ def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[di
             res = ((r.json().get("tasks") or [{}])[0] or {}).get("result") or []
             rows = [(x["location_code"], x["location_name"], x.get("location_type") or "") for x in res
                     if (x.get("location_type") or "") in AREA_TYPES]
-            db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (ck, time.time(), json.dumps(rows)))
+            db.cache_set(ck, rows, 24 * 30)
         _AREAS[iso] = rows
     if not limit_:
         return []

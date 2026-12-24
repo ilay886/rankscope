@@ -47,7 +47,7 @@ def _cached(key: str, ttl_h: float, fn):
     if row and time.time() - row["created"] < ttl_h * 3600:
         return json.loads(row["payload"])
     val = fn()
-    db.cache_set(key, val)
+    db.cache_set(key, val, ttl_h)
     return val
 
 

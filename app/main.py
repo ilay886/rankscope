@@ -687,8 +687,8 @@ def domain_overview(domain: str, location: int = DEF_LOC, user=User):
         c["authority"] = auth.get(c["domain"])
     try:  # remember what was found so every screen shows it; never breaks the page
         if market_data and "overview" in market_data:
-            domaincard.save(user["id"], d, market_data["overview"], "Domain overview", location)
-        domaincard.save(user["id"], d, {"authority": auth.get(d)}, "Authority")
+            domaincard.save(user["id"], d, market_data["overview"], "Domain overview", location, ts=market_data["overview"].get("fetched_at"))
+        domaincard.save(user["id"], d, {"authority": auth.get(d)}, "Authority", ts=market.authority_at(d))
     except Exception as e:  # noqa: BLE001
         print(f"[domaincard] {d}: {e}")
     try:
@@ -825,7 +825,7 @@ def backlinks(domain: str, location: int = DEF_LOC, user=User):
         else:
             try:
                 s = out["dfs"]["summary"] or {}
-                domaincard.save(user["id"], d, {k: s.get(k) for k in ("dr", "backlinks", "referring_domains")}, "Backlinks")
+                domaincard.save(user["id"], d, {k: s.get(k) for k in ("dr", "backlinks", "referring_domains")}, "Backlinks", ts=s.get("fetched_at"))
             except Exception as e:  # noqa: BLE001
                 print(f"[domaincard] {d}: {e}")
     if own and "links" in own:

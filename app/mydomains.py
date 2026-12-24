@@ -85,11 +85,13 @@ def listing(uid: int, cards: dict | None = None) -> dict:
         if cards is not None:
             cards[d] = c
         f = c["fields"]
-        times = [t for t in (r["updated"] if r else None, c["updated"]) if t]
-        items.append({"domain": d, "sources": sorted(src[d]), "added": bool(r and r["added"]), "updated": max(times) if times else None,
+        dates = {k: v["ts"] for k, v in f.items()}
+        shown = [dates[k] for k in CARD_KEYS if k in dates]  # "updated" is the oldest number in the row, so nothing old looks new
+        items.append({"domain": d, "sources": sorted(src[d]), "added": bool(r and r["added"]), "updated": min(shown) if shown else (r["updated"] if r else None),
+                      "location": c["location"],
                       **{k: data.get(k) for k in ("own_links", "own_sites", "outside_domains", "top")},
                       **{k: f[k]["value"] if k in f else data.get(k) for k in CARD_KEYS},
-                      "card_sources": {k: v["source"] for k, v in f.items()}})
+                      "card_sources": {k: v["source"] for k, v in f.items()}, "card_dates": dates})
     hidden = [d for d, r in rows.items() if r["hidden"]]
     return {"items": items, "hidden": hidden, "mine": sorted(mine)}
 
@@ -102,10 +104,13 @@ def refresh(uid: int) -> dict:
     if not doms:
         return lst
     bl = dfs._call("POST", "/backlinks/bulk_backlinks/live", [{"targets": doms}], "My domains", 24)
+    fetched = {"backlinks": dfs.fetched_at()}  # answers can come from the cache: keep the date they were really looked up
     rd = dfs._call("POST", "/backlinks/bulk_referring_domains/live", [{"targets": doms}], "My domains", 24)
+    fetched["referring_domains"] = dfs.fetched_at()
     bmap = {(i.get("target") or "").lower(): i.get("backlinks") for i in ((bl[0].get("items") if bl else None) or [])}
     rmap = {(i.get("target") or "").lower(): i for i in ((rd[0].get("items") if rd else None) or [])}
     drs = dfs.bulk_dr(doms)
+    fetched["dr"] = dfs.fetched_at()
     mine = set(lst["mine"])
 
     def detail(d):
@@ -121,7 +126,7 @@ def refresh(uid: int) -> dict:
     for d in doms:
         refs = det.get(d)
         own = [x for x in (refs or []) if _clean(x["domain"]) in mine or any(_clean(x["domain"]).endswith("." + m) for m in mine)]
-        data = {"backlinks": bmap.get(d) or 0, "referring_domains": (rmap.get(d) or {}).get("referring_domains") or 0, "dr": drs.get(d),
+        data = {"backlinks": bmap.get(d) or 0, "referring_domains": (rmap.get(d) or {}).get("referring_domains") or 0, "dr": drs.get(d), "fetched": fetched,
                 "own_sites": [x["domain"] for x in own], "own_links": sum(x.get("backlinks") or 0 for x in own),
                 "outside_domains": None if refs is None else len([x for x in refs if x not in own]),
                 "top": [{"domain": x["domain"], "backlinks": x.get("backlinks"), "dr": x.get("dr"), "own": x in own} for x in (refs or [])[:8]]}

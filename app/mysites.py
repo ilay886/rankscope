@@ -6,9 +6,8 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urlparse
 
-from . import db, health, mydomains, projdata
+from . import db, domaincard, health, mydomains, projdata
 
 ORDER = {"upgrade": 0, "fixes": 1, "unknown": 2, "good": 3}
 
@@ -42,10 +41,6 @@ def verdict(m: dict) -> tuple[str, list[dict]]:
     return ("good" if h is not None else "unknown"), out
 
 
-def _root(url: str) -> bool:
-    return (urlparse(url if "://" in url else "https://" + url).path or "/") == "/"
-
-
 def _latest(rows: list[dict], url_key: str) -> dict[str, dict]:
     """Newest row per domain (rows come newest first)."""
     out: dict[str, dict] = {}
@@ -58,8 +53,9 @@ def board(uid: int) -> list[dict]:
     projdata.ensure()
     audits = _latest(db.query("SELECT id, start_url, health_score, created FROM audits WHERE user_id=? AND status='done' AND pages_crawled>0 "
                               "AND health_score IS NOT NULL ORDER BY id DESC", (uid,)), "start_url")
+    site_urls = [r["site_url"] for r in db.query("SELECT site_url FROM projects WHERE user_id=? AND site_url IS NOT NULL", (uid,))]
     speeds = _latest([r for r in db.query("SELECT id, url, created FROM speed_tests WHERE user_id=? AND strategy='mobile' ORDER BY id DESC", (uid,))
-                      if _root(r["url"])], "url")
+                      if domaincard.is_home(r["url"], site_urls)], "url")
     checks = _latest(db.query("SELECT id, site FROM index_checks WHERE user_id=? AND status='done' ORDER BY id DESC", (uid,)), "site")
     projects: dict[str, dict] = {}
     for p in health.overview(uid):
@@ -90,16 +86,17 @@ def board(uid: int) -> list[dict]:
             if res:
                 m["indexed"], m["checked"] = sum(1 for r in res if r.get("verdict") == "PASS"), len(res)
         if p:
-            new, old = projdata._two(p["id"], "overview")
-            if new:
-                m["visits"], m["keywords"] = new["data"].get("traffic"), new["data"].get("keywords")
-                m["visits_prev"] = old["data"].get("traffic") if old else None
-        card = (cards.get(d) or {}).get("fields") or {}  # numbers a report found on another screen, when this page's own lookups found none
+            _new, old = projdata._two(p["id"], "overview")
+            m["visits_prev"] = old["data"].get("traffic") if old else None
+        card = (cards.get(d) or {}).get("fields") or {}
+        for k, f in (("visits", "traffic"), ("keywords", "keywords")):  # the newest from any screen, project data included
+            m[k] = card[f]["value"] if f in card else None
+        # the rest: numbers a report found on another screen, when this page's own lookups found none
         for k, f in (("health", "health"), ("errors", "audit_errors"), ("speed", "speed"), ("indexed", "indexed"), ("checked", "checked"),
-                     ("dr", "dr"), ("visits", "traffic"), ("keywords", "keywords")):
+                     ("dr", "dr")):
             if m.get(k) is None and f in card:
                 m[k] = card[f]["value"]
-                if k not in ("dr", "visits", "keywords"):
+                if k != "dr":
                     seen.append(card[f]["ts"])
         status, reasons = verdict(m)
         comps = []

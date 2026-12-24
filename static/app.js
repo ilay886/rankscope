@@ -1313,11 +1313,9 @@ views.sitehealth = async () => {
 };
 
 const CARD_LABELS = { traffic: "traffic", keywords: "keywords", dr: "DR", backlinks: "backlinks", referring_domains: "linking websites", health: "site health", speed: "phone speed", authority: "authority" };
-const sourcesTip = (cs) => {  // {field: source} → "Backlinks: DR, backlinks · Site audit: site health"
-  const by = {};
-  for (const [k, v] of Object.entries(cs || {})) (by[v] = by[v] || []).push(CARD_LABELS[k] || k);
-  return Object.entries(by).map(([src, fs]) => `${src}: ${fs.join(", ")}`).join(" · ");
-};
+// One line per number, oldest first: "backlinks: 90 d ago (My domains)"
+const datesTip = (x) => Object.entries(x.card_dates || {}).filter(([k]) => CARD_LABELS[k]).sort((a, b) => a[1] - b[1])
+  .map(([k, ts]) => `${CARD_LABELS[k]}: ${ago(ts)} (${x.card_sources[k]})`).join("\n");
 const dash = (v, f = num) => (v == null ? "—" : f(v));
 views.mydomains = async () => {
   view.innerHTML = `<h1>My domains</h1><p class="sub">Every site you own in one list, with how many backlinks and linking websites each has. Links between your own sites are counted apart, because Google doesn't treat them as votes.</p>
@@ -1331,7 +1329,7 @@ views.mydomains = async () => {
     const anyData = r.items.some((x) => ["traffic", "keywords", "health", "speed", "dr", "backlinks", "referring_domains"].some((k) => x[k] != null));
     makeTable($("#mdT"), { csv: "my-domains", rows: r.items, pageSize: 100, empty: "No domains yet. Connect Search Console or add one above.", columns: [
       { key: "domain", label: "Domain", render: (x) => `<b>${esc(x.domain)}</b><div class="muted" style="font-size:11px">${x.sources.map(esc).join(" · ")}</div>`, nofilter: true },
-      { key: "traffic", label: "Traffic", num: true, render: (x) => dash(x.traffic, fmt) },
+      { key: "traffic", label: "Traffic", num: true, render: (x) => (x.traffic == null ? "—" : `<span title="${esc(locName(x.location))}">${fmt(x.traffic)}</span><div class="muted" style="font-size:11px">${esc(locName(x.location))}</div>`) },
       { key: "keywords", label: "Keywords", num: true, render: (x) => dash(x.keywords, fmt) },
       { key: "health", label: "Health", num: true, render: (x) => (x.health == null ? "—" : `<span style="color:${scoreColor(x.health)};font-weight:600">${x.health}</span>`) },
       { key: "speed", label: "Phone speed", num: true, render: (x) => (x.speed == null ? "—" : `<span style="color:${scoreColor(x.speed)};font-weight:600">${x.speed}</span>`) },
@@ -1341,7 +1339,7 @@ views.mydomains = async () => {
       { key: "outside_domains", label: "Outside sites", num: true, render: (x) => (x.outside_domains == null ? "—" : `<b>${num(x.outside_domains)}</b>`) },
       { key: "own_links", label: "From your own sites", num: true, render: (x) => (x.own_sites && x.own_sites.length ? `<span style="color:#b45309" title="${esc(x.own_sites.join(", "))}">${num(x.own_links)} links from ${x.own_sites.length} of your sites</span>` : x.outside_domains != null ? "0" : "—") },
       { key: "top", label: "Top linking sites", nofilter: true, value: (x) => (x.top || []).length, render: (x) => (x.top || []).slice(0, 4).map((t) => `<span class="chip" style="${t.own ? "opacity:.6" : ""}">${esc(t.domain)}</span>`).join(" ") || '<span class="muted">—</span>' },
-      { key: "updated", label: "Updated", num: true, render: (x) => (x.updated ? `<span class="muted" style="white-space:nowrap" title="${esc(sourcesTip(x.card_sources))}">${ago(x.updated)}</span>` : "—") },
+      { key: "updated", label: "Oldest number", num: true, render: (x) => (x.updated ? `<span class="muted" style="white-space:nowrap" title="${esc(datesTip(x))}">${ago(x.updated)}</span>` : "—") },
       { key: "act", label: "", nofilter: true, render: (x) => `<a class="btn secondary small" href="#/backlinks?d=${encodeURIComponent(x.domain)}">Details</a> <button class="link-btn" data-hide="${esc(x.domain)}">Hide</button>` },
     ] });
     if (!anyData && r.items.length) $("#mdT").insertAdjacentHTML("afterbegin", '<p class="muted" style="font-size:13px">Click <b>Fill missing data</b> to fill in the numbers.</p>');

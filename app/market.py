@@ -37,7 +37,7 @@ def _cache(key, ttl_days, fn):
     if row and time.time() - row["created"] < ttl_days * 86400:
         return json.loads(row["payload"])
     v = fn()
-    db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(v)))
+    db.cache_set(key, v, ttl_days * 24)
     return v
 
 
@@ -141,8 +141,7 @@ def volumes(uid: int, keywords: list[str], location: int, language: str) -> dict
         for k in chunk:
             m = got.get(k.lower(), {"volume": 0, "competition": None, "cpc": None, "trend": []})
             out[k] = m
-            db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)",
-                       (f"kp|vol|{location}|{language}|{k}", time.time(), json.dumps(m)))
+            db.cache_set(f"kp|vol|{location}|{language}|{k}", m, 24 * 30)
     return out
 
 
@@ -195,8 +194,14 @@ def authority(domains: list[str]) -> dict[str, int | None]:
         if d not in out:
             rk = freeweb.tranco_rank(d)
             out[d] = max(5, min(100, round(100 - 12 * math.log10(rk)))) if rk else 8
-        db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (f"auth|{d}", time.time(), json.dumps(out[d])))
+        db.cache_set(f"auth|{d}", out[d], 24 * 30)
     return {d: out.get(freeweb.clean_domain(d)) for d in domains}
+
+
+def authority_at(domain: str) -> float | None:
+    """When this domain's authority score was really looked up (scores are reused for 30 days)."""
+    r = db.query_one("SELECT created FROM api_cache WHERE key=?", (f"auth|{freeweb.clean_domain(domain)}",))
+    return r["created"] if r else None
 
 
 def difficulty(keyword: str, location: int) -> dict:
@@ -236,7 +241,8 @@ def start_estimate(uid: int, domain: str, location: int, language: str, max_keyw
             pages = dfs.top_pages(domain, location, language, 50)
             data = {"progress": 100, "checked": ov["keywords"], "source": "Google data via DataForSEO", "keywords": kws, "pages": pages,
                     "traffic": ov["traffic"], "top3": ov["top3"], "top10": ov["top10"], "traffic_value": ov["traffic_value"],
-                    "authority": authority([domain]).get(domain), "total_keywords": ov["keywords"]}
+                    "authority": authority([domain]).get(domain), "total_keywords": ov["keywords"],
+                    "language": language, "fetched_at": ov.get("fetched_at"), "authority_at": authority_at(domain)}
             return db.execute("INSERT INTO domain_estimates(user_id, domain, location, status, created, data) VALUES (?,?,?,?,?,?)",
                               (uid, domain, location, "done", time.time(), json.dumps(data)))
         except dfs.DFSError as e:
@@ -308,6 +314,6 @@ def _run_estimate(eid, uid, domain, location, language, n):
                       "traffic": sum(r["traffic"] or 0 for r in rows) if has_vol else None,
                       "top3": sum(1 for r in rows if r["position"] <= 3), "top10": sum(1 for r in rows if r["position"] <= 10),
                       "traffic_value": round(sum((r["traffic"] or 0) * (r["cpc"] or 0) for r in rows)) if has_vol else None,
-                      "authority": authority([domain]).get(domain)})
+                      "authority": authority([domain]).get(domain), "authority_at": authority_at(domain)})
     except Exception as e:  # noqa: BLE001
         save("error", {"error": str(e)})

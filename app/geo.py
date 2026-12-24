@@ -127,7 +127,7 @@ def audit(pid: int, user: dict, n: int = 12) -> dict:
     site_score = 100 - 12 * len(blocked) - (0 if site["llms_txt"] else 10)
     score = round((sum(x["score"] for x in pages) / len(pages) * 0.75 + max(0, site_score) * 0.25)) if pages else max(0, site_score)
     out = {"score": score, "site": site, "blocked": blocked, "pages": sorted(pages, key=lambda x: x["score"]), "checked": time.time()}
-    db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (f"geo|{pid}", time.time(), json.dumps(out)))
+    db.cache_set(f"geo|{pid}", out, 24 * 31)
     return out
 
 
