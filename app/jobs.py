@@ -1,6 +1,7 @@
 """Background scheduler: weekly rank checks (daily with free data), page monitors, weekly re-audits and weekly reports."""
 import asyncio
 import json
+import threading
 import time
 
 from . import ai, aivis, audit, autopilot, links, config, db, dfs, monitor, notify, rank, report
@@ -22,8 +23,12 @@ def run_due() -> None:
     now = time.time()
     if config.RANK_TRACKING_ENABLED and not dfs.over_budget():  # limit used up: keep the last real positions and wait
         cutoff = now - rank.every_h() * 3600
-        for p in db.query("SELECT id FROM projects WHERE last_checked IS NULL OR last_checked < ?", (cutoff,)):
-            rank.check_project(p["id"])
+        due = [p["id"] for p in db.query("SELECT id FROM projects WHERE last_checked IS NULL OR last_checked < ?", (cutoff,))]
+        if due and dfs.ready():  # waits minutes for DataForSEO's cheaper queue, so not on this thread
+            threading.Thread(target=rank.check_due, args=(due,), daemon=True).start()
+        else:
+            for pid in due:
+                rank.check_project(pid)
     for m in db.query("SELECT id, interval_h, last_check FROM monitors WHERE paused=0"):
         if not m["last_check"] or now - m["last_check"] > m["interval_h"] * 3600:
             monitor.check(m["id"])
@@ -73,7 +78,6 @@ def run_due() -> None:
         print(f"[links] {e}")
     _local_jobs(now)
     from . import health
-    import threading
 
     def _health(p):
         try:
@@ -121,8 +125,10 @@ _last_maintenance = [0.0]
 
 
 def _local_jobs(now: float) -> None:
-    """BrightLocal-style monitoring: new Google reviews daily, review-request reminders, monthly citation re-check."""
-    from . import citations, local, reputation
+    """BrightLocal-style monitoring: new Google reviews daily, review-request reminders, monthly citation re-check.
+    While the DataForSEO limit is used up, scans wait: they would only fail and overwrite the last real result."""
+    paused = dfs.over_budget()
+    from . import local, reputation
     for r in reputation.due_watch(now):
         u = db.query_one("SELECT * FROM users WHERE id=?", (r["user_id"],))
         try:
@@ -138,7 +144,7 @@ def _local_jobs(now: float) -> None:
             except Exception as e:  # noqa: BLE001
                 print(f"[review reminder] {e}")
                 break
-    for t in local.track_due(now):  # weekly map-rank scans for the tracked keywords, silent (no emails)
+    for t in [] if paused else local.track_due(now):  # weekly map-rank scans for the tracked keywords, silent (no emails)
         u = db.query_one("SELECT * FROM users WHERE id=?", (t["user_id"],))
         try:
             local.track_run(t, u)
@@ -150,16 +156,30 @@ def _local_jobs(now: float) -> None:
             local.report_send(uid)
         except Exception as e:  # noqa: BLE001
             print(f"[map report] user {uid}: {e}")
-    for r in citations.due(now):
-        try:
-            citations.recheck(r["id"], r["user_id"])
-        except Exception as e:  # noqa: BLE001
-            print(f"[citations] business {r['id']}: {e}")
+    if not paused:
+        threading.Thread(target=_listing_jobs, args=(now,), daemon=True).start()
+
+
+_listing_lock = threading.Lock()
+
+
+def _listing_jobs(now: float) -> None:
+    """Directory scans. In the background: they wait minutes for DataForSEO's cheaper queue. One round at a time."""
+    from . import citations, listings
+    if not _listing_lock.acquire(blocking=False):
+        return
     try:
-        from . import listings
-        listings.auto_tick(now)  # weekly auto-scan of every office, one at a time
-    except Exception as e:  # noqa: BLE001
-        print(f"[listings auto] {e}")
+        for r in citations.due(now):
+            try:
+                citations.recheck(r["id"], r["user_id"])
+            except Exception as e:  # noqa: BLE001
+                print(f"[citations] business {r['id']}: {e}")
+        try:
+            listings.auto_tick(now)  # monthly auto-scan of every office, one at a time
+        except Exception as e:  # noqa: BLE001
+            print(f"[listings auto] {e}")
+    finally:
+        _listing_lock.release()
 
 
 def set_loop(loop_) -> None:

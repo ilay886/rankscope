@@ -61,8 +61,13 @@ _inflight = [0.0]
 _EST = 0.05  # assumed cost of a request still running; the real cost is logged when it answers
 
 
+def limit_msg() -> str:
+    return (f"Your DataForSEO monthly limit (${limit():.2f}) is reached — RankScope paused paid requests. "
+            "Raise it in Settings → DataForSEO, or wait for next month.")
+
+
 @contextlib.contextmanager
-def _budget(method: str, msg: str):
+def _budget(method: str, msg: str, est: float = _EST):
     """Stop paid requests at the monthly limit, counting requests that are still running, so that many
     parallel calls (a project check, a grid scan) can't all pass the check before any of them is billed."""
     if method != "POST":
@@ -71,12 +76,12 @@ def _budget(method: str, msg: str):
     with _spend_lock:
         if month_spend() + _inflight[0] >= limit():
             raise DFSError(msg)
-        _inflight[0] += _EST
+        _inflight[0] += est
     try:
         yield
     finally:
         with _spend_lock:
-            _inflight[0] = max(0.0, _inflight[0] - _EST)
+            _inflight[0] = max(0.0, _inflight[0] - est)
 
 
 def usage() -> dict:
@@ -92,17 +97,27 @@ ERRORS = {40100: "DataForSEO rejected the login. Use the API login and API passw
           40202: "DataForSEO's rate limit was reached. Try again in a minute."}
 
 
-def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float = 0) -> list:
+class NotReady(DFSError):
+    """A queued search DataForSEO hasn't answered yet. It's paid for and picked up on the next try."""
+
+
+def _key(path: str, tasks: list | None) -> str:
+    return "dfs|" + path + "|" + hashlib.sha1(json.dumps(tasks, sort_keys=True).encode()).hexdigest()
+
+
+def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float = 0, live: bool = True) -> list:
+    """live=False: only use an answer that prefetch() already collected, never pay for an instant one."""
     if not ready():
         raise DFSError("Add your DataForSEO login in Settings first.")
-    key = "dfs|" + path + "|" + hashlib.sha1(json.dumps(tasks, sort_keys=True).encode()).hexdigest() if ttl_h else None
+    key = _key(path, tasks) if ttl_h else None
     if key:
         hit = db.query_one("SELECT created, payload FROM api_cache WHERE key=?", (key,))
         if hit and time.time() - hit["created"] < ttl_h * 3600:
             db.note_saved(hit["created"])
             return json.loads(hit["payload"])
-    with _budget(method, f"Your DataForSEO monthly limit (${limit():.2f}) is reached — RankScope paused paid requests. "
-                         "Raise it in Settings → DataForSEO, or wait for next month."):
+    if not live:
+        raise DFSError(limit_msg()) if over_budget() else NotReady("DataForSEO hasn't answered this search yet. RankScope tries again in a few hours.")
+    with _budget(method, limit_msg()):
         cost = 0.0
         for attempt in range(3):
             try:
@@ -143,6 +158,106 @@ def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float =
     return res
 
 
+# ---- The cheaper queue ---------------------------------------------------------------------------
+# DataForSEO's "live" searches answer in seconds and cost about 3 times as much as its queue, which answers in minutes.
+# Nobody waits for a scheduled scan, so those go through the queue: prefetch() posts the searches, waits, and saves each
+# answer where the matching live call looks for it. Paid searches are remembered in dfs_queue, so a restart or a slow
+# answer never means paying twice.
+QUEUE_SCHEMA = """CREATE TABLE IF NOT EXISTS dfs_queue (
+    key TEXT PRIMARY KEY, task_id TEXT NOT NULL, kind TEXT NOT NULL, posted REAL NOT NULL)"""
+QUEUE_WAIT = 45 * 60  # give up waiting after this long; the answers are picked up on the next try
+QUEUE_CHUNK = 25
+_QUEUE_EST = 0.01  # assumed cost of one queued search until the real cost comes back
+_PENDING = {40601, 40602}  # received / in queue
+_BUSY = {40202, 40209, 50000, 50001, 50301, 50401}  # try the same task again later
+
+
+def prefetch(kind: str, tasks: list[dict], label: str, ttl_h: float, wait: float | None = None) -> str | None:
+    """Run many searches through the queue. kind: "organic" or "maps". Afterwards the same serp()/maps() call with live=False
+    finds its answer saved. Returns why some are missing, or None when every search was answered."""
+    live_path = f"/serp/google/{kind}/live/advanced"
+    db.execute(QUEUE_SCHEMA)
+    now, todo, waiting, problem = time.time(), {}, {}, None
+    for t in tasks:
+        k = _key(live_path, [t])
+        if k in todo or k in waiting:
+            continue
+        hit = db.query_one("SELECT created FROM api_cache WHERE key=?", (k,))
+        if hit and now - hit["created"] < ttl_h * 3600:
+            continue
+        q = db.query_one("SELECT task_id, posted FROM dfs_queue WHERE key=?", (k,))
+        if q and now - q["posted"] < max(ttl_h, 24) * 3600:
+            waiting[k] = q["task_id"]
+        else:
+            todo[k] = t
+    items = list(todo.items())
+    for i in range(0, len(items), QUEUE_CHUNK):
+        try:
+            waiting.update(_queue_post(kind, items[i:i + QUEUE_CHUNK], label))
+        except DFSError as e:  # limit or balance: still collect what was already paid for
+            problem = str(e)
+            break
+    deadline, pause = time.time() + (QUEUE_WAIT if wait is None else wait), 20
+    while waiting:
+        for k, tid in list(waiting.items()):
+            if _queue_get(kind, k, tid):
+                del waiting[k]
+        if not waiting or time.time() >= deadline:
+            break
+        time.sleep(min(pause, max(1, deadline - time.time())))
+        pause = min(60, pause + 10)
+    return problem or (f"{len(waiting)} searches are still in DataForSEO's queue" if waiting else None)
+
+
+def _queue_post(kind: str, items: list[tuple[str, dict]], label: str) -> dict[str, str]:
+    """Post one batch. Returns {cache key: task id} for the accepted searches."""
+    if not ready():
+        raise DFSError("Add your DataForSEO login in Settings first.")
+    with _budget("POST", limit_msg(), _QUEUE_EST * len(items)):
+        try:  # not retried: a lost answer may already have been billed
+            r = http.request("POST", BASE + f"/serp/google/{kind}/task_post", json=[{**t, "tag": k[-40:]} for k, t in items], auth=creds())
+        except httpx.HTTPError as e:
+            raise DFSError(f"Couldn't reach DataForSEO: {e}") from e
+        try:
+            d = r.json()
+        except ValueError as e:
+            raise DFSError(f"DataForSEO error {r.status_code}") from e
+        if d.get("cost"):
+            db.log_usage("dfs:" + label, float(d["cost"]))
+    if r.status_code == 401:
+        raise DFSError(ERRORS[40100])
+    if d.get("status_code") != 20000:
+        raise DFSError(ERRORS.get(d.get("status_code"), f"DataForSEO: {d.get('status_message')}"))
+    by_tag, out, bad = {k[-40:]: k for k, _ in items}, {}, None
+    for t in d.get("tasks") or []:
+        k = by_tag.get(((t or {}).get("data") or {}).get("tag"))
+        if k and t.get("status_code") == 20100 and t.get("id"):
+            db.execute("INSERT OR REPLACE INTO dfs_queue(key, task_id, kind, posted) VALUES (?,?,?,?)", (k, t["id"], kind, time.time()))
+            out[k] = t["id"]
+        elif t:
+            bad = ERRORS.get(t.get("status_code"), f"DataForSEO: {t.get('status_message')}")
+    if bad and not out:
+        raise DFSError(bad)
+    return out
+
+
+def _queue_get(kind: str, key: str, task_id: str) -> bool:
+    """Collect one queued search (free). True when it's finished, with an answer or without one."""
+    try:
+        d = http.request("GET", BASE + f"/serp/google/{kind}/task_get/advanced/{task_id}", auth=creds()).json()
+        t = (d.get("tasks") or [{}])[0] or {}
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+    sc = t.get("status_code") or d.get("status_code")
+    if sc in _PENDING or sc in _BUSY or sc is None:
+        return False
+    res = t.get("result") or [] if sc == 20000 else [{"items": []}] if sc == 40102 else None
+    if res is not None:
+        db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
+    db.execute("DELETE FROM dfs_queue WHERE key=?", (key,))  # answered, or it failed for good: the next try posts it again
+    return True
+
+
 def balance() -> dict:
     r = _call("GET", "/appendix/user_data", None, "account")
     u = r[0] if r else {}
@@ -179,10 +294,8 @@ def _real_site(it: dict) -> tuple[str, str]:
 
 # ---- Google SERP ------------------------------------------------------------------------------
 
-def serp(keyword: str, location: int, language: str | None = None, depth: int = 100, device: str = "desktop",
-         ai_overview: bool = False, ttl_h: float = 20, area: str | None = None) -> dict:
-    """area: search as someone in that place, e.g. "Philadelphia,Pennsylvania,United States" (DataForSEO location name).
-    Local searches like "roofer near me" give very different results by city."""
+def serp_task(keyword: str, location: int, language: str | None = None, depth: int = 100, device: str = "desktop",
+              ai_overview: bool = False, area: str | None = None) -> dict:
     task = {"keyword": keyword, "language_code": _lang(location, language), "depth": depth, "device": device}
     if area:
         task["location_name"] = area
@@ -190,7 +303,15 @@ def serp(keyword: str, location: int, language: str | None = None, depth: int = 
         task["location_code"] = location
     if ai_overview:
         task["load_async_ai_overview"] = True
-    res = _call("POST", "/serp/google/organic/live/advanced", [task], "Google rankings", ttl_h)
+    return task
+
+
+def serp(keyword: str, location: int, language: str | None = None, depth: int = 100, device: str = "desktop",
+         ai_overview: bool = False, ttl_h: float = 20, area: str | None = None, live: bool = True) -> dict:
+    """area: search as someone in that place, e.g. "Philadelphia,Pennsylvania,United States" (DataForSEO location name).
+    Local searches like "roofer near me" give very different results by city."""
+    task = serp_task(keyword, location, language, depth, device, ai_overview, area)
+    res = _call("POST", "/serp/google/organic/live/advanced", [task], "Google rankings", ttl_h, live)
     items = (res[0].get("items") if res else None) or []
     org, aio, feats, pack, fdoms = [], None, [], [], {}
     for it in items:
@@ -241,9 +362,12 @@ def _feature_domains(node, depth: int = 0) -> set[str]:
     return out
 
 
-def maps(keyword: str, lat: float, lng: float, language: str = "en", zoom: int = 15) -> list[dict]:
-    task = {"keyword": keyword, "location_coordinate": f"{lat:.6f},{lng:.6f},{zoom}z", "language_code": language, "depth": 20}
-    res = _call("POST", "/serp/google/maps/live/advanced", [task], "Map rank grid", 24)
+def maps_task(keyword: str, lat: float, lng: float, language: str = "en", zoom: int = 15) -> dict:
+    return {"keyword": keyword, "location_coordinate": f"{lat:.6f},{lng:.6f},{zoom}z", "language_code": language, "depth": 20}
+
+
+def maps(keyword: str, lat: float, lng: float, language: str = "en", zoom: int = 15, live: bool = True) -> list[dict]:
+    res = _call("POST", "/serp/google/maps/live/advanced", [maps_task(keyword, lat, lng, language, zoom)], "Map rank grid", 24, live)
     return [{"rank": it.get("rank_group"), "title": it.get("title"), "place_id": it.get("place_id"), "cid": it.get("cid"),
              "domain": _dom(it.get("domain")), "rating": (it.get("rating") or {}).get("value"),
              "votes": (it.get("rating") or {}).get("votes_count"), "category": it.get("category"),

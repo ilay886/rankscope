@@ -1638,6 +1638,7 @@ async function trackCard(b) {
       $("#tkStart").onclick = edit; return;
     }
     box.innerHTML = `<div class="card-head"><h2 style="margin:0">Weekly map tracking · ${t.items.length} keywords</h2><button class="link-btn" id="tkEdit">Edit keywords</button></div>
+      ${t.paused ? '<p class="muted" style="font-size:13px;margin:0 0 8px">⏸ Scans are paused: this month\'s DataForSEO limit is used up. These are the last real results. They start again by themselves next month, or when you raise the limit in <a href="#/settings">Settings</a>.</p>' : ""}
       <table><thead><tr><th>Keyword</th><th class="num">Avg rank</th><th class="num">Top 3</th><th class="num">vs last week</th><th>Next step</th></tr></thead><tbody>
       ${t.items.map((x) => `<tr><td>${x.last ? `<a href="#/local?id=${b.id}&tab=map&scan=${x.last.id}">${esc(x.keyword)}</a>` : esc(x.keyword)}${x.running ? ' <span class="chip warning">scanning</span>' : ""}</td>
         <td class="num">${x.last ? `<b style="color:${rankColor(Math.round(x.last.avg_rank))}">${x.last.avg_rank}</b>` : "–"}</td><td class="num">${x.last ? x.last.top3_share + "%" : "–"}</td>

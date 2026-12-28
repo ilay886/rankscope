@@ -16,6 +16,7 @@ from .audit import _PARSER
 from . import freeweb, google
 
 _scan_pool = ThreadPoolExecutor(max_workers=2)
+_track_pool = ThreadPoolExecutor(max_workers=4)  # weekly scans mostly wait for DataForSEO's queue; they must not hold up yours
 _lock = threading.Lock()
 
 
@@ -75,7 +76,7 @@ def zoom_for(radius_km: float) -> int:
     return 15 if radius_km <= 1 else 14 if radius_km <= 3 else 13 if radius_km <= 8 else 12
 
 
-def start_scan(b: dict, user: dict, keyword: str, n: int, radius_km: float) -> int:
+def start_scan(b: dict, user: dict, keyword: str, n: int, radius_km: float, queued: bool = False) -> int:
     if n not in (3, 5, 7, 9):
         raise ValueError("Grid size must be 3, 5, 7 or 9")
     if not (0.2 <= radius_km <= 30):
@@ -94,7 +95,7 @@ def start_scan(b: dict, user: dict, keyword: str, n: int, radius_km: float) -> i
         _save(b)
     sid = db.execute("INSERT INTO grid_scans(business_id, keyword, grid, radius_km, status, created) VALUES (?,?,?,?, 'running', ?)",
                      (b["id"], keyword.strip(), n, radius_km, time.time()))
-    _scan_pool.submit(_run_scan, sid, b, key, keyword.strip(), n, radius_km)
+    (_track_pool if queued else _scan_pool).submit(_run_scan, sid, b, key, keyword.strip(), n, radius_km, queued)
     return sid
 
 
@@ -103,7 +104,7 @@ def _save(b: dict) -> None:
     db.execute("UPDATE local_businesses SET data=? WHERE id=?", (json.dumps(keep), b["id"]))
 
 
-def _run_scan(sid, b, key, keyword, n, radius_km):
+def _run_scan(sid, b, key, keyword, n, radius_km, queued=False):
     pts = grid_points(b["lat"], b["lng"], n, radius_km)
     spacing = (2 * radius_km / (n - 1)) if n > 1 else radius_km
     bias_m = max(300, spacing * 1000 / 2)
@@ -118,7 +119,7 @@ def _run_scan(sid, b, key, keyword, n, radius_km):
     def one(i):
         lat, lng, row, col = pts[i]
         if use_dfs:
-            res = dfs.maps(keyword, lat, lng, b.get("language_code", "en"), zoom)
+            res = dfs.maps(keyword, lat, lng, b.get("language_code", "en"), zoom, live=not queued)
             known = b.get("place_id") or b.get("cid")  # with a Google id, match only that listing (other offices share the name)
             mine = next((x for x in res if (b.get("place_id") and x["place_id"] == b["place_id"]) or (b.get("cid") and str(x["cid"]) == str(b["cid"]))
                          or (not known and name and name in _norm(x["title"] or ""))), None)
@@ -133,6 +134,8 @@ def _run_scan(sid, b, key, keyword, n, radius_km):
         return {"lat": lat, "lng": lng, "row": row, "col": col, "rank": rank, "top": ids[:3]}
 
     try:
+        if use_dfs and queued:
+            dfs.prefetch("maps", [dfs.maps_task(keyword, p[0], p[1], b.get("language_code", "en"), zoom) for p in pts], "Map rank grid", 24)
         with ThreadPoolExecutor(max_workers=4) as ex:
             futures = {ex.submit(one, i): i for i in range(len(pts))}
             for f in futures:
@@ -492,9 +495,26 @@ TRACK_SCHEMA = """CREATE TABLE IF NOT EXISTS map_track (
     keyword TEXT NOT NULL, grid INTEGER NOT NULL DEFAULT 5, radius_km REAL NOT NULL DEFAULT 5,
     created REAL NOT NULL, last_run REAL, PRIMARY KEY (business_id, keyword))"""
 TRACK_EVERY = 7 * 86400
+TRACK_RETRY = 6 * 3600  # a scan that failed or was cut off runs again after this long, not next week
+SCAN_STUCK = 3 * 3600  # still "running" after this long: the app was restarted in the middle
 TRACK_MAX = 10
 DEFAULT_TRACK = ["roofer", "roofing contractor", "roofing company", "roof repair", "roof replacement",
                  "roofer near me", "emergency roof repair", "flat roof repair", "siding contractor", "gutter installation"]
+GARAGE_TRACK = ["garage door repair", "garage door repair near me", "garage door installation", "garage door company",
+                "garage door replacement", "garage door opener repair", "garage door spring repair", "emergency garage door repair",
+                "garage door service", "new garage door"]
+
+
+def default_track(b: dict) -> list[str]:
+    """Map keywords to start with, by what the business does. An unknown trade gets its own Google category."""
+    from . import citations
+    t = citations.trade(b)
+    if t == "garage":
+        return GARAGE_TRACK
+    if t == "roofing":
+        return DEFAULT_TRACK
+    cat = (b.get("category") or "").strip().lower()
+    return [cat, f"{cat} near me"] if cat else []
 
 
 def track_ensure() -> None:
@@ -549,6 +569,10 @@ SUGGEST_SERVICES = ["roofer", "roofers", "roofing contractor", "roofing company"
                     "new roof", "roof leak repair", "emergency roof repair", "flat roof repair", "roof inspection", "roof installation",
                     "storm damage roof repair", "shingle roof replacement", "siding contractor", "siding installation", "siding repair",
                     "gutter installation", "gutter repair", "gutter guards", "commercial roofing"]
+GARAGE_SERVICES = ["garage door repair", "garage door installation", "garage door replacement", "garage door company", "garage door service",
+                   "garage door opener repair", "garage door opener installation", "garage door spring repair", "garage door spring replacement",
+                   "garage door cable repair", "garage door panel replacement", "garage door off track", "emergency garage door repair",
+                   "new garage door", "garage doors", "garage door"]
 # Terms that bring info-seekers or other trades more than people hiring a roofer for their home
 SUGGEST_SKIP = re.compile(r"\b(metal roofing|skylight|commercial)\b")
 
@@ -563,11 +587,17 @@ def track_suggest(bid: int, user: dict, n: int = TRACK_MAX) -> dict:
     if not town:
         raise ValueError("This office has no town on its profile, so RankScope can't look up local searches.")
     label = f"{town}, {m.group(1) if m else 'PA'}"
-    res = localkw.find(SUGGEST_SERVICES, [label], near_me=True)
+    from . import citations
+    trade = citations.trade(b)
+    services = GARAGE_SERVICES if trade == "garage" else SUGGEST_SERVICES if trade == "roofing" else default_track(b)[:1]
+    if not services:
+        raise ValueError("This office has no category on its profile, so RankScope doesn't know which searches to look up.")
+    res = localkw.find(services, [label], near_me=True)
     seen, local_, named = set(), [], []
 
     def stem(k: str) -> str:  # "roofer near me" and "roofers near me" are the same map results
-        return re.sub(r"\b(roofers?|roofing)\b", "roof", k.replace(" near me", "").replace(" " + parse_town_name(label), ""))
+        return re.sub(r"\bdoors\b", "door", re.sub(r"\b(roofers?|roofing)\b", "roof",
+                                                      k.replace(" near me", "").replace(" " + parse_town_name(label), "")))
 
     for r in res["items"]:
         k = r["keyword"]
@@ -592,14 +622,18 @@ def parse_town_name(label: str) -> str:
 
 
 def track_due(now: float, limit: int = 10) -> list[dict]:
+    """Keywords to scan now: a week after the last scan, or a few hours after one that never finished."""
     track_ensure()
+    db.execute("UPDATE grid_scans SET status='failed', error='Interrupted by a restart' WHERE status='running' AND created < ?", (now - SCAN_STUCK,))
     return db.query("SELECT t.*, b.user_id FROM map_track t JOIN local_businesses b ON b.id=t.business_id "
-                    "WHERE t.last_run IS NULL OR t.last_run < ? ORDER BY COALESCE(t.last_run, 0) LIMIT ?", (now - TRACK_EVERY, limit))
+                    "WHERE t.last_run IS NULL OR t.last_run < ? OR (t.last_run < ? AND NOT EXISTS (SELECT 1 FROM grid_scans g "
+                    "WHERE g.business_id=t.business_id AND g.keyword=t.keyword AND g.status IN ('done','running') AND g.created >= t.last_run - 60)) "
+                    "ORDER BY COALESCE(t.last_run, 0) LIMIT ?", (now - TRACK_EVERY, now - TRACK_RETRY, limit))
 
 
 def track_run(t: dict, user: dict) -> None:
     db.execute("UPDATE map_track SET last_run=? WHERE business_id=? AND keyword=?", (time.time(), t["business_id"], t["keyword"]))
-    start_scan(business(t["business_id"], user), user, t["keyword"], t["grid"], t["radius_km"])
+    start_scan(business(t["business_id"], user), user, t["keyword"], t["grid"], t["radius_km"], queued=True)
 
 
 # ---- Map report every 2 weeks: tracked keywords per office, now vs 2 weeks ago, and the trend --------------------

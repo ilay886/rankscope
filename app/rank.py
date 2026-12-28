@@ -48,7 +48,26 @@ def _last_position(kid: int) -> tuple[int | None, str | None] | None:
     return (row["position"], row["source"]) if row else None
 
 
-def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict:
+_due_lock = threading.Lock()
+
+
+def check_due(project_ids: list[int]) -> None:
+    """The scheduled checks, one project after another through DataForSEO's cheaper queue. Runs in the background; a
+    second call while one is still waiting for answers does nothing."""
+    if not _due_lock.acquire(blocking=False):
+        return
+    try:
+        for pid in project_ids:
+            try:
+                check_project(pid, queued=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[rank check] project {pid}: {e}")
+    finally:
+        _due_lock.release()
+
+
+def check_project(project_id: int, keyword_ids: list[int] | None = None, queued: bool = False) -> dict:
+    """queued: nobody is waiting for this check, so use DataForSEO's cheaper queue instead of instant searches."""
     with _lock:
         if project_id in _checking:
             return {"status": "already_running"}
@@ -80,18 +99,26 @@ def check_project(project_id: int, keyword_ids: list[int] | None = None) -> dict
                 site = None
         if paid:
             _refresh_volumes(project, kws)
+        ask = {"location": project["location_code"], "device": project.get("device") or "desktop", "ai_overview": True,
+               "area": project.get("rank_area") or None}
+        if paid and queued:
+            dfs.prefetch("organic", [dfs.serp_task(k["keyword"], **ask) for k in kws], "Google rankings", 20)
+            now = time.time()
         for k in kws:
             results, aio, pack, from_dfs, feats, held = None, None, None, False, None, None
             if paid:
                 try:
-                    sr = dfs.serp(k["keyword"], project["location_code"], device=project.get("device") or "desktop", ai_overview=True,
-                                  area=project.get("rank_area") or None)
+                    sr = dfs.serp(k["keyword"], **ask, live=not queued)
                     results, aio, from_dfs = sr["items"], sr["ai_overview"], True
                     brand = (project.get("brand") or "").lower().strip()
                     pk = next((x for x in sr.get("local_pack") or [] if _match(x["domain"], project["domain"])
                                or (brand and brand in (x["title"] or "").lower())), None)
                     pack = pk["position"] if pk else None
                     feats, held = serp_features(sr, project["domain"], bool(pk))
+                except dfs.NotReady as e:  # paid for already: keep the last position, the next try picks the answer up
+                    errors.append(f"{k['keyword']}: {e}")
+                    stopped = True
+                    continue
                 except dfs.DFSError as e:
                     errors.append(f"{k['keyword']}: {e}")
                     if "limit" in str(e) or "balance" in str(e):

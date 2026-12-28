@@ -73,8 +73,20 @@ PHONE_RE = re.compile(r"(?:\+?1[\s.-]?)?\(?\b(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{
 ZIP_RE = re.compile(r"\b(\d{5})(?:-\d{4})?\b")
 
 
+def trade(b: dict) -> str:
+    """What the business does, from its Google category first, then its name: "garage", "roofing" or ""."""
+    for t in ((b.get("category") or "").lower(), (b.get("title") or "").lower()):
+        if "garage" in t:
+            return "garage"
+        if "roof" in t:
+            return "roofing"
+    return ""
+
+
 def catalog(b: dict) -> list[tuple]:
-    return IL if (b.get("location_code") or config.DEFAULT_LOCATION_CODE) == 2376 else US
+    if (b.get("location_code") or config.DEFAULT_LOCATION_CODE) == 2376:
+        return IL
+    return [e for e in US if e[2] != "Roofing"] if trade(b) == "garage" else US  # GAF, Owens Corning… only list roofers
 
 
 def _norm(s) -> str:
@@ -148,13 +160,43 @@ def _page_text(url: str) -> str | None:
         return None
 
 
-def _search(q: str, loc: int) -> list[dict]:
+def _search(q: str, loc: int, live: bool = True) -> list[dict]:
     if dfs.ready():
-        return dfs.serp(q, loc, depth=10, ttl_h=72)["items"]
+        return dfs.serp(q, loc, depth=10, ttl_h=72, live=live)["items"]
     return freeweb.web_search(q, loc, pages=1)
 
 
-def check_one(b: dict, entry: tuple, loc: int) -> dict:
+def _queries(b: dict, d: str) -> list[str]:
+    """The search for this business on one directory, then a looser one for when the first finds nothing."""
+    return [f'site:{d} "{b["title"]}"'] + ([f'site:{d} {b["title"]} {_city(b)}'] if _city(b) else [])
+
+
+def _hits(b: dict, d: str, rs: list[dict]) -> list[dict]:
+    brand = _brand(b["title"])
+    return [r for r in rs if _on(r.get("domain"), d) and _looks_like_listing(r.get("url", ""))
+            and brand in _norm(r.get("title", "") + r.get("url", "") + r.get("snippet", ""))]
+
+
+def _prefetch(b: dict, entries: list[tuple], loc: int) -> None:
+    """Get the searches of a scheduled scan through DataForSEO's cheaper queue ("site:" searches cost 5 times a normal one)."""
+    doms = [e[1] for e in entries if e[1] != "google.com" and e[1] not in MANUAL]
+
+    def get(qs):
+        if qs:
+            dfs.prefetch("organic", [dfs.serp_task(q, loc, depth=10) for q in qs], "Directory listings", 72)
+    get([_queries(b, d)[0] for d in doms])
+    again = []
+    for d in doms:
+        q = _queries(b, d)
+        try:
+            if len(q) > 1 and not _hits(b, d, _search(q[0], loc, live=False)):
+                again.append(q[1])
+        except dfs.DFSError:
+            pass
+    get(again)
+
+
+def check_one(b: dict, entry: tuple, loc: int, live: bool = True) -> dict:
     label, d, group, add_url, rated = entry
     row = {"directory": label, "domain": d, "group": group, "add_url": add_url, "url": None, "status": "missing",
            "name": None, "phone": None, "address": None, "note": "", "rating": None, "votes": None, "duplicates": 0}
@@ -168,15 +210,10 @@ def check_one(b: dict, entry: tuple, loc: int) -> dict:
     if d in MANUAL:
         row.update(status="manual", note="Not visible to search engines — open it and check by hand (RankScope remembers your answer).")
         return row
-    brand = _brand(b["title"])
+    hits = []
     try:
-        res = _search(f'site:{d} "{b["title"]}"', loc)
-        def keep(rs):
-            return [r for r in rs if _on(r.get("domain"), d) and _looks_like_listing(r.get("url", ""))
-                    and brand in _norm(r.get("title", "") + r.get("url", "") + r.get("snippet", ""))]
-        hits = keep(res)
-        if not hits and _city(b):
-            hits = keep(_search(f'site:{d} {b["title"]} {_city(b)}', loc))
+        for q in _queries(b, d):
+            hits = hits or _hits(b, d, _search(q, loc, live))
     except (dfs.DFSError, freeweb.FreeError) as e:
         row.update(status="error", note=f"Search failed: {e}")
         return row
@@ -230,11 +267,29 @@ def _looks_like_listing(url: str) -> bool:
                          r"/([a-z]+-)+(contractors|companies|roofers)/?(\?|$)|/roofers/?(\?|$)", url or "", re.I)
 
 
-def scan(b: dict) -> dict:
+def failed(snap: dict | None) -> bool:
+    """Did this scan mostly not work (limit used up, DataForSEO down)? Then it says nothing about the listings."""
+    rows = [r for r in (snap or {}).get("rows", []) if r.get("status") != "manual" and r.get("domain") != "google.com"]
+    bad = (snap or {}).get("failed")
+    return bool(rows) and (sum(1 for r in rows if r.get("status") == "error") if bad is None else bad) > len(rows) / 2
+
+
+def scan(b: dict, queued: bool = False) -> dict:
+    """queued: nobody is waiting, so use DataForSEO's cheaper queue."""
+    from . import local
+    if dfs.over_budget():
+        raise dfs.DFSError(dfs.limit_msg())  # don't replace the last good result with 32 errors
     loc = b.get("location_code") or config.DEFAULT_LOCATION_CODE
     entries = catalog(b)
+    queued = queued and dfs.ready()
+    if queued:
+        _prefetch(b, entries, loc)
     with ThreadPoolExecutor(max_workers=6 if dfs.ready() else 2) as ex:
-        rows = list(ex.map(lambda e: check_one(b, e, loc), entries))
+        rows = list(ex.map(lambda e: check_one(b, e, loc, live=not queued), entries))
+    old = local.snapshot(b["id"], "citations")
+    before = {r["directory"]: r for r in (old or {}).get("rows", []) if r["status"] not in ("error", "manual")}
+    bad = sum(1 for r in rows if r["status"] == "error")
+    rows = [{**before[r["directory"]], "stale": True} if r["status"] == "error" and r["directory"] in before else r for r in rows]
     mine = {r["directory"]: r for r in db.query("SELECT * FROM listing_status WHERE business_id=?", (b["id"],))}
     for r in rows:  # answers the user gave for the by-hand ones
         m = mine.get(r["directory"])
@@ -242,13 +297,19 @@ def scan(b: dict) -> dict:
             r.update(status="correct", note="You marked this as listed and correct", url=m.get("url") or r["url"])
     out = {"rows": rows, **summary(rows), "nap": {"name": b["title"], "address": b.get("address"), "phone": b.get("phone"),
                                                    "website": b.get("url") or b.get("domain")},
-           "source": "Google (DataForSEO)" if dfs.ready() else "free web search"}
-    from . import local
-    old = local.snapshot(b["id"], "citations")
+           "source": "Google (DataForSEO)" if dfs.ready() else "free web search", "failed": bad}
+    out["good"] = time.time() if not failed(out) else good_at(old)
     local.save_snapshot(b["id"], "citations", out)
     if old:
         out["changes"] = changes(old.get("rows", []), rows)
     return out
+
+
+def good_at(snap: dict | None) -> float | None:
+    """When this office's listings were last really checked."""
+    if not snap:
+        return None
+    return snap.get("fetched") if not failed(snap) else snap.get("good")
 
 
 def summary(rows: list[dict]) -> dict:
@@ -267,17 +328,19 @@ def changes(old: list[dict], new: list[dict]) -> list[str]:
     out = []
     for r in new:
         before = o.get(r["directory"])
-        if before and before != r["status"]:
+        if before and before != r["status"] and "error" not in (before, r["status"]):
             out.append(f"{r['directory']}: {before} → {r['status']}")
     return out
 
 
 def due(now: float) -> list[dict]:
-    """Businesses whose citations were last checked over 30 days ago (monthly re-check, like BrightLocal)."""
-    if not dfs.ready():
+    """Businesses whose citations were last checked over 30 days ago (monthly re-check, like BrightLocal).
+    Offices of someone with the listings auto-scan on are left to that one."""
+    if not dfs.ready() or dfs.over_budget():
         return []  # free search engines block bursts of 40 searches; only re-check automatically with DataForSEO
+    from . import listings
     rows = db.query("SELECT b.id, b.user_id, s.fetched FROM local_businesses b JOIN local_snapshots s ON s.business_id=b.id AND s.kind='citations'")
-    return [r for r in rows if now - r["fetched"] > 30 * 86400]
+    return [r for r in rows if now - r["fetched"] > 30 * 86400 and not listings.auto_on(r["user_id"])]
 
 
 def recheck(bid: int, user_id: int) -> None:
@@ -285,7 +348,7 @@ def recheck(bid: int, user_id: int) -> None:
     u = db.query_one("SELECT * FROM users WHERE id=?", (user_id,))
     b = local.business(bid, u)
     old = local.snapshot(bid, "citations") or {}
-    new = scan(b)
+    new = scan(b, queued=True)
     ch = new.get("changes") or []
     if ch or new["wrong"] > old.get("wrong", 0):
         notify.alert(user_id, "listings", f"Citations changed for {b['title']}",

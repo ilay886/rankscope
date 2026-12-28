@@ -2344,8 +2344,8 @@ def map_report_get(user=User):
 
 @app.get("/api/local/businesses/{bid}/track")
 def local_track_get(bid: int, user=User):
-    _biz(bid, user)
-    return {"items": local.track_list(bid), "defaults": local.DEFAULT_TRACK, "max": local.TRACK_MAX}
+    b = _biz(bid, user)
+    return {"items": local.track_list(bid), "defaults": local.default_track(b), "max": local.TRACK_MAX, "paused": dfs.over_budget()}
 
 
 @app.get("/api/local/businesses/{bid}/track/suggest")
@@ -2440,9 +2440,9 @@ async def citations_get(bid: int, refresh: bool = False, user=User):
     b = _biz(bid, user)
     snap = None if refresh else local.snapshot(bid, "citations")
     if snap:
-        return snap
+        return {**snap, "failed_scan": citations.failed(snap), "good": citations.good_at(snap)}
     r = await _run(citations.scan, b)
-    return {**r, "fetched": time.time()}
+    return {**r, "fetched": time.time(), "failed_scan": citations.failed(r)}
 
 
 @app.get("/api/local/businesses/{bid}/citation-pack")

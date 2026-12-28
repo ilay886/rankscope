@@ -17,9 +17,10 @@ async function citationsTab(b, el, p) {
   const rows = r.rows.filter((x) => f === "all" || (f === "fix" ? ["wrong", "unverified", "manual"].includes(x.status) || x.duplicates : x.status === f))
     .sort((a, c) => CIT_ST[a.status][1] - CIT_ST[c.status][1]);
   const napText = [r.nap.name, r.nap.address, r.nap.phone, r.nap.website].filter(Boolean).join("\n");
-  el.innerHTML = `${dfsNote()}<div class="kpis">${kpi("Citation score", `<span style="color:${scoreColor(r.score)}">${r.score}</span>/100`, "listed + accurate", true)}
-      ${kpi("Listed on", `${r.found} / ${r.checked}`, "directories checked")}${kpi("Correct", r.correct, "name, address & phone match")}
-      ${kpi("Wrong details", r.wrong, "fix these first")}${kpi("Not listed", r.missing, "add these")}</div>
+  const none = r.failed_scan && !r.good;  // never really checked: no numbers to show ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #f59e0b"><b>The last check didn't work.</b> <span class="muted">DataForSEO didn't answer or this month's limit is used up. ${r.good ? `What you see is from ${ago(r.good)}.` : "There are no real results for this office yet."} RankScope tries again by itself.</span></div>` : "";
+  el.innerHTML = `${dfsNote()}${badScan}<div class="kpis">${kpi("Citation score", none ? "–" : `<span style="color:${scoreColor(r.score)}">${r.score}</span>/100`, "listed + accurate", true)}
+      ${kpi("Listed on", none ? "–" : `${r.found} / ${r.checked}`, "directories checked")}${kpi("Correct", none ? "–" : r.correct, "name, address & phone match")}
+      ${kpi("Wrong details", none ? "–" : r.wrong, "fix these first")}${kpi("Not listed", none ? "–" : r.missing, "add these")}</div>
     <div class="grid g2" style="grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)">
       <div class="card"><h2>Your official details (NAP)</h2><p class="muted" style="margin-top:0;font-size:12px">Use exactly this everywhere: same spelling, same phone, same address format as Google.</p>
         <table><tr><td>Name</td><td><b>${esc(r.nap.name)}</b></td></tr><tr><td>Address</td><td>${esc(r.nap.address || "—")}</td></tr><tr><td>Phone</td><td>${esc(r.nap.phone || "—")}</td></tr><tr><td>Website</td><td>${esc(r.nap.website || "—")}</td></tr></table>
@@ -28,9 +29,9 @@ async function citationsTab(b, el, p) {
         <li><b>Wrong details</b>: the listing shows a different phone or address. Google trusts you less when your details disagree — log in and fix it.</li>
         <li><b>Not listed</b>: add a free listing with the details on the left (button opens the right page).</li>
         <li><b>Check by hand</b>: the site hides details from robots. Open it, check, then mark it.</li>
-        <li>Re-checked automatically every month${STATUS.dfs ? " (about 10¢ in DataForSEO per check)" : " when DataForSEO is connected"}; you get an alert when something changes.</li></ul></div></div>
+        <li>Re-checked automatically every month${STATUS.dfs ? " (about 20–40¢ in DataForSEO per check)" : " when DataForSEO is connected"}; you get an alert when something changes.</li></ul></div></div>
     <div id="cbBox"></div>
-    <div class="card section"><div class="card-head"><h2>Directories</h2><span class="muted" style="font-size:12px">Checked ${ago(r.fetched)} via ${esc(r.source || "search")} · <a href="#/local?id=${b.id}&tab=listings&refresh=1">re-check now</a></span></div>
+    <div class="card section"><div class="card-head"><h2>Directories</h2><span class="muted" style="font-size:12px">${r.failed_scan ? (r.good ? `Checked ${ago(r.good)}` : "Not checked yet") : `Checked ${ago(r.fetched)}`} via ${esc(r.source || "search")} · <a href="#/local?id=${b.id}&tab=listings&refresh=1">re-check now</a></span></div>
       <div class="tabs" style="margin:0 0 10px;border:0">${[["all", "All"], ["fix", "Needs attention"], ["missing", "Not listed"], ["correct", "Correct"]].map(([k, l]) => `<a class="tab ${k === f ? "active" : ""}" href="#/local?id=${b.id}&tab=listings&f=${k}">${l}</a>`).join("")}</div>
       ${r.changes?.length ? `<div class="ok-box" style="margin-bottom:10px">Changes since last check: ${r.changes.map(esc).join(" · ")}</div>` : ""}
       <div id="citT"></div></div>
@@ -719,11 +720,12 @@ views.listings = async () => {
   view.innerHTML = `<div class="page-head"><h1>All listings</h1><p class="muted">Every directory for every office in one place. Each listing should show the <b>same name, address and phone</b> as your Google profile and link to your website: that's what Google, Bing and AI search check. Click a square to update it. Your statuses always win over the automatic scan.</p></div>
     ${la ? `<div class="card" id="lsAuto" style="margin-bottom:14px;${la.on ? "border:2px solid #22a06b" : ""}"><div class="card-head" style="margin:0"><h2 style="margin:0">🤖 Auto-scan ${la.on ? '<span class="chip transactional">On</span>' : '<span class="chip">Off</span>'}</h2>
         <button class="btn small ${la.on ? "secondary" : ""}" id="lsAutoT">${la.on ? "Turn off" : "Turn on"}</button></div>
-      <p class="muted" style="font-size:13px;margin:6px 0 0">Every week RankScope checks every directory for every office by itself: finds your listings, compares the name, address and phone with your Google profile, and alerts you (🔔 and email) when a listing has wrong details or a new one shows up. It goes ${esc(la.pace)}. Adding or claiming a listing still needs you: each site has its own login and verification. Use <b>📋 Copy details</b> or the <b>⚡ Fill</b> button below to do it in a minute.</p>
-      <div style="font-size:13px;margin-top:8px"><b>${la.fresh}</b> of ${la.offices} offices scanned this week${la.last ? ` · last auto-scan ${ago(la.last)}` : ""}${la.on && la.fresh < la.offices ? " · the rest are queued" : ""}</div></div>` : ""}
+      <p class="muted" style="font-size:13px;margin:6px 0 0">Once a month RankScope checks every directory for every office by itself: finds your listings, compares the name, address and phone with your Google profile, and alerts you (🔔 and email) when a listing has wrong details or a new one shows up. It goes ${esc(la.pace)}. Adding or claiming a listing still needs you: each site has its own login and verification. Use <b>📋 Copy details</b> or the <b>⚡ Fill</b> button below to do it in a minute.</p>
+      <div style="font-size:13px;margin-top:8px"><b>${la.fresh}</b> of ${la.offices} offices scanned this month${la.last ? ` · last auto-scan ${ago(la.last)}` : ""}${la.on && la.fresh < la.offices && !la.paused ? " · the rest are queued" : ""}</div>
+      ${la.paused ? '<div style="font-size:13px;margin-top:8px"><b>⏸ Paused:</b> this month\'s DataForSEO limit is used up. Scans start again by themselves next month, or when you raise the limit in <a href="#/settings">Settings</a>.</div>' : ""}</div>` : ""}
     <div class="kpis">${[["Live & correct", c.live], ["Wrong details", c.fix], ["Found, check details", c.check], ["In progress", c.progress],
       ["To do: not listed", c.todo_missing, "Scanned and not found: add these"], ["To do: check by hand", c.todo_manual, "Sites the scan can't read (Bing, Apple…)"],
-      ["Not scanned yet", c.todo_unscanned, la && la.on ? "Auto-scan is working through these" : "Turn on Auto-scan above"]].map(([l, n, h]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${n || 0}</div>${h ? `<div class="muted" style="font-size:11px">${h}</div>` : ""}</div>`).join("")}</div>
+      ["Not scanned yet", c.todo_unscanned, la && la.paused ? "Paused until the DataForSEO limit resets" : la && la.on ? "Auto-scan is working through these" : "Turn on Auto-scan above"]].map(([l, n, h]) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${n || 0}</div>${h ? `<div class="muted" style="font-size:11px">${h}</div>` : ""}</div>`).join("")}</div>
     ${d.next.length ? `<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 6px">👉 Do next</h2><p class="muted" style="font-size:12px;margin:0 0 8px">Wrong details first (they send customers to the wrong place), then listings in progress, then ones to check, then the most important missing ones.</p>
       ${d.next.map((x) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border,#eee)"><span class="chip ${x.status === "fix" ? "error" : x.status === "todo" ? "" : x.status === "check" ? "informational" : "warning"}">${esc(x.label)}</span><b>${esc(x.directory)}</b><span class="chip">${esc(x.office)}</span><span class="muted" style="font-size:12px;flex:1;min-width:180px">${esc(x.why || "")}</span>
         ${x.url ? `<a class="btn secondary small" href="${esc(x.url)}" target="_blank" rel="noopener">Listing ↗</a>` : ""}<button class="btn secondary small" data-kit="${x.office_id}" title="Copy this office's exact name, address, phone, website, hours and description">📋 Copy details</button><a class="btn secondary small" href="${esc(x.add_url)}" target="_blank" rel="noopener">${x.url ? "Claim / edit" : "Add"} ↗</a><button class="btn small" data-o="${x.office_id}" data-d="${esc(x.directory)}">Update</button></div>`).join("")}</div>` : ""}
@@ -750,6 +752,7 @@ views.listings = async () => {
     try { await api("/api/listings/auto", { method: "POST", body: { on: !la.on } }); toast(la.on ? "Auto-scan is off." : "Auto-scan is on. The first offices are scanned within the next few runs."); views.listings(); }
     catch (e) { toast(e.message, true); } };
   $("#lsFindAll").onclick = async () => {
+    if (STATUS.dfs && !confirm(`Search now for every office? Instant searches cost up to about $1 per office (${d.offices.length} offices) in DataForSEO. The monthly auto-scan does this for much less.`)) return;
     const b = $("#lsFindAll"); b.disabled = true; let n = 0;
     try {
       for (const [i, o] of d.offices.entries()) {
@@ -811,7 +814,7 @@ views.listings = async () => {
   $("#lsAll").onchange = () => accRows($("#lsAll").checked);
   view.querySelectorAll("[data-o][data-d]").forEach((b) => (b.onclick = () => edit(b.dataset.o, b.dataset.d)));
   $("#lsScan").onclick = async () => {
-    if (!confirm("Re-scan every office? This takes a minute or two.")) return;
+    if (!confirm(STATUS.dfs ? `Re-scan every office now? Instant searches cost up to about $1 per office (${d.offices.length} offices) in DataForSEO. The monthly auto-scan does this for much less.` : "Re-scan every office? This takes a minute or two.")) return;
     const btn = $("#lsScan"); btn.disabled = true;
     const seq = navSeq;
     for (const o of d.offices) { btn.textContent = `Scanning ${o.city}…`; try { await api(`/api/local/businesses/${o.id}/citations?refresh=1`); } catch (e) { toast(`${o.city}: ${e.message}`, true); } }

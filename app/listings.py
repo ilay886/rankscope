@@ -180,6 +180,8 @@ def board(uid: int) -> dict:
             st = m.get("status") or auto
             if st == "done":
                 st = "live"
+            if not m.get("status") and st == "todo" and d["group"] == "Roofing" and citations.trade(b) == "garage":
+                st, why = "skip", "Only for roofers"
             c = {"status": st, "label": STATUSES.get(st, st), "set_by_you": bool(m.get("status")),
                  "url": m.get("url") or (s or {}).get("url"), "issue": m.get("issue") or "", "notes": m.get("notes") or "",
                  "scan": why, "updated": m.get("updated"), "search_url": search_url(d["name"], b)}
@@ -199,7 +201,7 @@ def board(uid: int) -> dict:
     nxt.sort(key=lambda x: x["rank"])
     return {"offices": [{"id": b["id"], "city": _city(b), "phone": b.get("phone"), "address": b.get("address"),
                          "website": b.get("url") or b.get("domain"),
-                         "scanned": (local.snapshot(b["id"], "citations") or {}).get("fetched")} for b in offices],
+                         "scanned": citations.good_at(local.snapshot(b["id"], "citations"))} for b in offices],
             "dirs": dirs, "cells": cells, "accounts": accts, "counts": counts, "next": [{k: v for k, v in x.items() if k != "rank"} for x in nxt[:12]],
             "statuses": {k: v for k, v in STATUSES.items() if k != "done"}}
 
@@ -220,9 +222,11 @@ def save(uid: int, bid: int, directory: str, d: dict) -> None:
                (bid, directory, st, vals["url"], time.time(), vals["notes"], vals["issue"]))
 
 
-# ---------- Auto-scan: every office, every directory, every week ----------
+# ---------- Auto-scan: every office, every directory, once a month ----------
 # One office per run, oldest scan first, so the searches are spread out (free search engines block bursts).
-AUTO_EVERY = 7 * 86400
+# Monthly: listings change slowly, and every scan is about 35 to 65 "site:" searches, which DataForSEO bills at 5 times a normal one.
+AUTO_EVERY = 30 * 86400
+AUTO_RETRY = 6 * 3600  # a scan that failed (limit, outage) is tried again after this long
 GAP_DFS, GAP_FREE = 600, 2 * 3600
 
 
@@ -230,12 +234,16 @@ def _auto_key(uid: int) -> str:
     return f"listings_auto_{uid}"
 
 
+def auto_on(uid: int) -> bool:
+    from . import notify
+    return notify._setting(_auto_key(uid)) == "1"
+
+
 def auto_get(uid: int) -> dict:
     from . import dfs, notify
-    offices = db.query("SELECT b.id, s.fetched FROM local_businesses b LEFT JOIN local_snapshots s ON s.business_id=b.id AND s.kind='citations' "
-                       "WHERE b.user_id=?", (uid,))
-    fresh = [o for o in offices if o["fetched"] and time.time() - o["fetched"] < AUTO_EVERY]
-    return {"on": notify._setting(_auto_key(uid)) == "1", "offices": len(offices), "fresh": len(fresh),
+    good = [citations.good_at(local.snapshot(o["id"], "citations")) for o in db.query("SELECT id FROM local_businesses WHERE user_id=?", (uid,))]
+    fresh = [g for g in good if g and time.time() - g < AUTO_EVERY]
+    return {"on": auto_on(uid), "offices": len(good), "fresh": len(fresh), "paused": dfs.over_budget(),
             "last": float(notify._setting(f"listings_auto_last_{uid}", "0") or 0) or None,
             "pace": "about one office every 10 minutes" if dfs.ready() else "one office every 2 hours (free search; DataForSEO makes it faster)"}
 
@@ -249,16 +257,18 @@ def auto_set(uid: int, on: bool) -> dict:
 def auto_due(now: float) -> tuple[int, int] | None:
     """(user, office) to scan next, or None: the office whose scan is oldest (never scanned first) among users with auto-scan on."""
     from . import dfs, notify
+    if dfs.over_budget():
+        return None  # every search would fail
     if now - float(notify._setting("listings_auto_tick", "0") or 0) < (GAP_DFS if dfs.ready() else GAP_FREE):
         return None
     users = [int(r["key"].rsplit("_", 1)[1]) for r in db.query("SELECT key, value FROM app_settings WHERE key LIKE 'listings\\_auto\\_%' ESCAPE '\\'")
              if r["key"].rsplit("_", 1)[1].isdigit() and r["value"] == "1"]
     best = None
     for uid in users:
-        for o in db.query("SELECT b.id, s.fetched FROM local_businesses b LEFT JOIN local_snapshots s ON s.business_id=b.id AND s.kind='citations' "
-                          "WHERE b.user_id=?", (uid,)):
-            f = o["fetched"] or 0
-            if now - f >= AUTO_EVERY and (best is None or f < best[2]):
+        for o in db.query("SELECT id FROM local_businesses WHERE user_id=?", (uid,)):
+            snap = local.snapshot(o["id"], "citations")
+            f = (snap or {}).get("fetched") or 0
+            if now - f >= (AUTO_RETRY if citations.failed(snap) else AUTO_EVERY) and (best is None or f < best[2]):
                 best = (uid, o["id"], f)
     return best[:2] if best else None
 
@@ -268,7 +278,11 @@ def auto_scan(uid: int, bid: int) -> dict:
     from . import google, notify
     b = local.business(bid, {"id": uid})
     old = local.snapshot(bid, "citations")
-    new = citations.scan(b)
+    if citations.good_at(old) is None:
+        old = None  # never really scanned before: this is the first result
+    new = citations.scan(b, queued=True)
+    if citations.failed(new):
+        return {"office": _city(b), "found": 0, "wrong": 0, "checked": 0, "failed": True}  # tried again in a few hours
     was_wrong = {r["directory"] for r in (old or {}).get("rows", []) if r["status"] == "wrong"}
     wrong = [r for r in new["rows"] if r["status"] == "wrong" and r["directory"] not in was_wrong]
     found_new = [r for r in new["rows"] if r["status"] in ("correct", "wrong", "unverified")
