@@ -324,6 +324,7 @@ MIGRATIONS = [
     ("projects", "user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
     ("audits", "user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
     ("api_usage", "user_id", "INTEGER"),
+    ("api_cache", "expires", "REAL"),  # paid answers: keep until then. Empty: CACHE_TTL_HOURS after it was saved
     ("projects", "source", "TEXT"),
     ("projects", "competitors", "TEXT NOT NULL DEFAULT '[]'"),
     ("projects", "ga_property", "TEXT"),
@@ -434,9 +435,10 @@ def compact() -> None:
 
 
 def maintenance() -> None:
-    """Keep the database small: drop cache entries too old to be used (cache_get ignores them
-    anyway) and fold the write-ahead log back into the main file, shrinking rankscope.db-wal."""
-    execute("DELETE FROM api_cache WHERE created < ?", (time.time() - config.CACHE_TTL_HOURS * 3600,))
+    """Keep the database small: drop cache entries too old to be used and fold the write-ahead log back
+    into the main file, shrinking rankscope.db-wal. Answers that were paid for stay until they expire."""
+    now = time.time()
+    execute("DELETE FROM api_cache WHERE COALESCE(expires, created + ?) < ?", (config.CACHE_TTL_HOURS * 3600, now))
     with _lock:
         conn().execute("PRAGMA wal_checkpoint(TRUNCATE)")
 

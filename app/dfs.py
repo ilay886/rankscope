@@ -105,6 +105,12 @@ def _key(path: str, tasks: list | None) -> str:
     return "dfs|" + path + "|" + hashlib.sha1(json.dumps(tasks, sort_keys=True).encode()).hexdigest()
 
 
+def _save(key: str, res, ttl_h: float) -> None:
+    """Remember an answer for as long as it may be used again, so it isn't bought twice (db.maintenance keeps it until then)."""
+    now = time.time()
+    db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload, expires) VALUES (?,?,?,?)", (key, now, json.dumps(res), now + max(ttl_h, 24) * 3600))
+
+
 def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float = 0, live: bool = True) -> list:
     """live=False: only use an answer that prefetch() already collected, never pay for an instant one."""
     if not ready():
@@ -147,14 +153,14 @@ def _call(method: str, path: str, tasks: list | None, label: str, ttl_h: float =
     if t.get("status_code") == 40102:  # "No Search Results": a real answer, nothing found
         res = [{"items": []}]
         if key:
-            db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
+            _save(key, res, ttl_h)
         return res
     if t.get("status_code") != 20000:
         sc = t.get("status_code")
         raise DFSError(ERRORS.get(sc, f"DataForSEO: {t.get('status_message')}"))
     res = t.get("result") or []
     if key:
-        db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
+        _save(key, res, ttl_h)
     return res
 
 
@@ -200,7 +206,7 @@ def prefetch(kind: str, tasks: list[dict], label: str, ttl_h: float, wait: float
     deadline, pause = time.time() + (QUEUE_WAIT if wait is None else wait), 20
     while waiting:
         for k, tid in list(waiting.items()):
-            if _queue_get(kind, k, tid):
+            if _queue_get(kind, k, tid, ttl_h):
                 del waiting[k]
         if not waiting or time.time() >= deadline:
             break
@@ -241,7 +247,7 @@ def _queue_post(kind: str, items: list[tuple[str, dict]], label: str) -> dict[st
     return out
 
 
-def _queue_get(kind: str, key: str, task_id: str) -> bool:
+def _queue_get(kind: str, key: str, task_id: str, ttl_h: float) -> bool:
     """Collect one queued search (free). True when it's finished, with an answer or without one."""
     try:
         d = http.request("GET", BASE + f"/serp/google/{kind}/task_get/advanced/{task_id}", auth=creds()).json()
@@ -253,7 +259,7 @@ def _queue_get(kind: str, key: str, task_id: str) -> bool:
         return False
     res = t.get("result") or [] if sc == 20000 else [{"items": []}] if sc == 40102 else None
     if res is not None:
-        db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
+        _save(key, res, ttl_h)
     db.execute("DELETE FROM dfs_queue WHERE key=?", (key,))  # answered, or it failed for good: the next try posts it again
     return True
 
@@ -782,7 +788,7 @@ def areas(country_iso: str, q: str, kind: str = "", limit_: int = 20) -> list[di
             res = ((r.json().get("tasks") or [{}])[0] or {}).get("result") or []
             rows = [(x["location_code"], x["location_name"], x.get("location_type") or "") for x in res
                     if (x.get("location_type") or "") in AREA_TYPES]
-            db.execute("INSERT OR REPLACE INTO api_cache(key, created, payload) VALUES (?,?,?)", (ck, time.time(), json.dumps(rows)))
+            _save(ck, rows, 24 * 30)
         _AREAS[iso] = rows
     if not limit_:
         return []
