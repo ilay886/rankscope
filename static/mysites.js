@@ -5,7 +5,7 @@ const msOne = (v) => (s) => `#/${v}?d=${encodeURIComponent(s.domain)}`;
 // report -> the address that opens it for one of your sites (comparisons add the competitors saved in its project)
 const MS_VIEWS = {
   overview: msOne("overview"), explorer: msOne("explorer"), organic: msOne("organic"), pages: msOne("pages"), ads: msOne("ads"),
-  backlinks: msOne("backlinks"), blaudit: msOne("blaudit"), estimate: msOne("estimate"),
+  seranking: msOne("seranking"), backlinks: msOne("backlinks"), blaudit: msOne("blaudit"), estimate: msOne("estimate"),
   compare: msVs("compare"), gap: msVs("gap"), linkgap: msVs("linkgap"),
   speed: (s) => `#/speed?${qs({ url: `https://${s.domain}/` })}`,
   audit: (s) => (s.audit_id ? `#/audit?id=${s.audit_id}` : null),
@@ -61,7 +61,7 @@ function msBoard(sites, link) {
 
 async function msMount(name, p, ran) {
   const seq = navSeq, chosen = p.d || p.url;
-  if (p.id) return;  // an opened audit or estimate, not the start page
+  if (p.id || (name === "seranking" && (p.tab === "ideas" || p.tab === "gap"))) return;  // an opened audit or estimate, not the start page
   let sites;
   for (;;) {
     try { [sites] = await Promise.all([mySites(), name === "estimate" ? ran : null]); break; }

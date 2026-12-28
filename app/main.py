@@ -4,6 +4,7 @@ import contextvars
 import html as html_lib
 import json
 import time
+from typing import Literal
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
@@ -16,7 +17,7 @@ import re
 from collections import Counter
 
 from . import htmlclean, netsafe
-from . import ai, aibooster, gscweekly, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, sitereport, tech
+from . import ai, aibooster, gscweekly, aigap, kwrec, mydomains, mysites, semtools, aivis, audit, autopilot, auth, citations, citebuild, cms, gbpposts, jobphotos, leads, listings, outreach, localaudit, localkw, localsetup, reputation, dfs, geo, links, market, cluster, config, content, db, free, freeweb, google, jobs, local, monitor, notify, onpage, plan, projdata, rank, report, secretbox, seranking, sitereport, tech
 from .auth import current_user
 
 LOCATIONS = [
@@ -122,6 +123,11 @@ async def ai_error(_req, exc: ai.AIError):
 
 @app.exception_handler(dfs.DFSError)
 async def dfs_error(_req, exc: dfs.DFSError):
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.exception_handler(seranking.SERError)
+async def seranking_error(_req, exc: seranking.SERError):
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
@@ -3809,6 +3815,66 @@ async def dfs_set(body: DFSIn, user=User):
 @app.get("/api/dfs/balance")
 async def dfs_balance(user=User):
     return await _run(dfs.balance)
+
+
+# ---- SE Ranking: website data, bought only when a button is pressed ------------------------------
+
+class SERIn(BaseModel):
+    key: str | None = Field(None, max_length=300)
+    monthly_limit: int | None = Field(None, ge=0, le=100_000_000)
+
+
+@app.get("/api/seranking")
+def ser_get(user=User):
+    return {"connected": seranking.ready(), **seranking.usage()}
+
+
+@app.post("/api/seranking")
+async def ser_set(body: SERIn, user=User):
+    _admin(user)
+    acct = None
+    if body.key:
+        acct = await _run(seranking.account, body.key.strip())  # a wrong key is refused and the old one stays
+        google.set_setting("seranking_key", body.key.strip())
+    elif body.key == "":
+        google.set_setting("seranking_key", "")
+    if body.monthly_limit is not None:
+        google.set_setting("seranking_limit", str(body.monthly_limit))
+    return {**ser_get(user), "account": acct}
+
+
+@app.get("/api/seranking/balance")
+async def ser_balance(user=User):
+    _admin(user)
+    if not seranking.ready():
+        raise HTTPException(400, "Add your SE Ranking key in Settings first.")
+    return await _run(seranking.account)
+
+
+class SERReportIn(BaseModel):
+    tool: Literal["site", "links", "ideas", "gap"]
+    domain: str = Field("", max_length=300)
+    competitors: list[str] = Field([], max_length=3)
+    q: str = Field("", max_length=200)
+    kind: Literal["similar", "related", "questions"] = "similar"
+    location: int = DEF_LOC
+    buy: bool = False
+
+
+@app.post("/api/seranking/report")
+async def ser_report(body: SERReportIn, user=User):
+    """What's already saved, or {"need": credits} until the person agrees to buy it."""
+    if body.tool == "ideas":
+        kw = {"q": " ".join(body.q.lower().split()), "kind": body.kind}
+        if not kw["q"]:
+            raise HTTPException(400, "Type a keyword first.")
+    else:
+        kw = {"domain": _domain(body.domain)}
+        if body.tool == "gap":
+            kw["comps"] = [c for c in dict.fromkeys(_domain(c) for c in body.competitors if c.strip()) if c != kw["domain"]]
+            if not kw["comps"]:
+                raise HTTPException(400, "Add at least one competitor.")
+    return {**await _run(lambda: seranking.ask(body.buy, body.tool, body.location, **kw)), "domain": kw.get("domain"), "compared": kw.get("comps", [])}
 
 
 class KGapIn(BaseModel):
