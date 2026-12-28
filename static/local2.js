@@ -17,7 +17,8 @@ async function citationsTab(b, el, p) {
   const rows = r.rows.filter((x) => f === "all" || (f === "fix" ? ["wrong", "unverified", "manual"].includes(x.status) || x.duplicates : x.status === f))
     .sort((a, c) => CIT_ST[a.status][1] - CIT_ST[c.status][1]);
   const napText = [r.nap.name, r.nap.address, r.nap.phone, r.nap.website].filter(Boolean).join("\n");
-  const none = r.failed_scan && !r.good;  // never really checked: no numbers to show ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #f59e0b"><b>The last check didn't work.</b> <span class="muted">DataForSEO didn't answer or this month's limit is used up. ${r.good ? `What you see is from ${ago(r.good)}.` : "There are no real results for this office yet."} RankScope tries again by itself.</span></div>` : "";
+  const none = r.failed_scan && !r.good;  // never really checked: no numbers to show
+  const badScan = r.failed_scan ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #f59e0b"><b>The last check didn't work.</b> <span class="muted">DataForSEO didn't answer or this month's limit is used up. ${r.good ? `What you see is from ${ago(r.good)}.` : "There are no real results for this office yet."} RankScope tries again by itself.</span></div>` : "";
   el.innerHTML = `${dfsNote()}${badScan}<div class="kpis">${kpi("Citation score", none ? "–" : `<span style="color:${scoreColor(r.score)}">${r.score}</span>/100`, "listed + accurate", true)}
       ${kpi("Listed on", none ? "–" : `${r.found} / ${r.checked}`, "directories checked")}${kpi("Correct", none ? "–" : r.correct, "name, address & phone match")}
       ${kpi("Wrong details", none ? "–" : r.wrong, "fix these first")}${kpi("Not listed", none ? "–" : r.missing, "add these")}</div>
